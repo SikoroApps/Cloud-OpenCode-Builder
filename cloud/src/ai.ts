@@ -1,6 +1,6 @@
 import type { AiAttemptResult, AiError, AiRunResult, FallbackCandidate } from "./types.ts";
 import { createOpenCodeProvider } from "./providers/opencode.ts";
-import { createOpenRouterProvider } from "./providers/openrouter.ts";
+import { createOpenRouterProvider, discoverOpenRouterFreeModels } from "./providers/openrouter.ts";
 
 export const FALLBACK_CHAIN: FallbackCandidate[] = [
   { id: "opencode/big-pickle", kind: "opencode", providerID: "opencode", modelID: "big-pickle" },
@@ -52,7 +52,12 @@ export async function runAiFallback(input: {
       attempts: [],
     };
   }
-  const maxAttempts = Math.max(1, Math.min(input.maxAttempts ?? FALLBACK_CHAIN.length, FALLBACK_CHAIN.length));
+  const discoveredOpenRouter = input.providerFor ? [] : await discoverOpenRouterFreeModels();
+  const fallbackChain = [
+    ...FALLBACK_CHAIN,
+    ...discoveredOpenRouter.filter((candidate) => !FALLBACK_CHAIN.some((existing) => existing.id === candidate.id)),
+  ];
+  const maxAttempts = Math.max(1, Math.min(input.maxAttempts ?? fallbackChain.length, fallbackChain.length));
   const attempts: AiAttemptResult[] = [];
   const providerFor = input.providerFor ?? ((candidate: FallbackCandidate) => createAiProvider(candidate));
 
@@ -61,7 +66,7 @@ export async function runAiFallback(input: {
 
   for (let index = 0; index < maxAttempts; index += 1) {
     if (input.signal?.aborted) break;
-    const candidate = FALLBACK_CHAIN[index];
+    const candidate = fallbackChain[index];
     const timeout = AbortSignal.timeout(attemptTimeoutMs);
     const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
     let error: AiError | undefined;
@@ -83,7 +88,7 @@ export async function runAiFallback(input: {
     }
     attempts.push({ model: candidate.id, content: "", finishReason: "error" });
     error = (outcome?.error as AiError | undefined) ?? error;
-    const next = FALLBACK_CHAIN[index + 1];
+    const next = fallbackChain[index + 1];
     if (!next || !isEligibleError(error as AiError) || input.signal?.aborted) break;
     const delay = Math.min(MAX_BACKOFF_MS, backoffMs * 2 ** index);
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));

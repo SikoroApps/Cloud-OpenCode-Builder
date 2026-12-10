@@ -8,6 +8,46 @@ export interface OpenRouterProviderOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface OpenRouterCatalogOptions {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  limit?: number;
+}
+
+export async function discoverOpenRouterFreeModels(options: OpenRouterCatalogOptions = {}): Promise<FallbackCandidate[]> {
+  const config = loadConfig();
+  const apiKey = options.apiKey !== undefined ? options.apiKey : config.openRouterApiKey;
+  if (!apiKey) return [];
+  const fetchImpl = options.fetchImpl || fetch;
+  const limit = Math.max(0, Math.min(options.limit ?? 12, 12));
+  if (limit === 0) return [];
+
+  try {
+    const response = await fetchImpl("https://openrouter.ai/api/v1/models", {
+      method: "GET",
+      signal: AbortSignal.timeout(8_000),
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!response.ok) return [];
+    const body = await response.json().catch(() => ({})) as { data?: Array<{ id?: unknown; pricing?: { prompt?: unknown; completion?: unknown } }> };
+    const seen = new Set<string>();
+    const candidates: FallbackCandidate[] = [];
+    for (const model of body.data ?? []) {
+      const id = typeof model.id === "string" ? model.id : "";
+      const prompt = Number(model.pricing?.prompt);
+      const completion = Number(model.pricing?.completion);
+      if (!id.endsWith(":free") || !Number.isFinite(prompt) || !Number.isFinite(completion) || prompt !== 0 || completion !== 0 || seen.has(id)) continue;
+      seen.add(id);
+      candidates.push({ id: `openrouter/${id}`, kind: "openrouter", providerID: "openrouter", modelID: id });
+      if (candidates.length >= limit) break;
+    }
+    return candidates;
+  } catch {
+    // Catalog discovery is an enhancement; the stable fallback chain remains usable offline.
+    return [];
+  }
+}
+
 export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}): {
   complete(input: { candidate: FallbackCandidate; messages: { role: string; content: string }[]; signal?: AbortSignal }): Promise<{ result: { content: string; finishReason: string } } | { error: { message: string; status?: number; kind?: string } }>;
 } {
@@ -28,7 +68,6 @@ export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          // OpenRouter uses these for app attribution and free-model eligibility.
           "HTTP-Referer": appUrl,
           "X-Title": appName,
         },
