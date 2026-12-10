@@ -67,7 +67,7 @@ test("fallback switches to the next model after an eligible error", async () => 
       },
     }),
   });
-  assert.equal(result.model, "opencode/deepseek-v4.1-flash-free");
+  assert.equal(result.model, "opencode/beam-free");
   assert.equal(result.content, "FALLBACK_OK");
   assert.equal(calls.length, 2);
 });
