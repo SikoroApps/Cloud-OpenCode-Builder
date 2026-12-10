@@ -123,20 +123,20 @@ class CloudApiClientImpl(
         return configuredAllowedHosts.isEmpty() || configuredAllowedHosts.contains(host)
     }
 
-    override fun register(email: String, password: String): Result<CloudToken> {
+    override fun register(email: String, password: String): Result<CloudToken> = runCatching {
         val body = JSONObject().put("email", email).put("password", password)
-        val response: JSONObject = runCatching { request("POST", "/api/auth/register", null, body) }
-            .getOrElse { throw CloudApiError.Network("register failed") }
+        val response = request("POST", "/api/auth/register", null, body)
         val token = response.optString("token")
-        return if (token.isNotBlank()) Result.success(CloudToken(token)) else Result.failure(CloudApiError.Network("register failed"))
+        if (token.isBlank()) throw CloudApiError.Network("Registration response did not contain a session token")
+        CloudToken(token)
     }
 
-    override fun login(email: String, password: String): Result<CloudToken> {
+    override fun login(email: String, password: String): Result<CloudToken> = runCatching {
         val body = JSONObject().put("email", email).put("password", password)
-        val response: JSONObject = runCatching { request("POST", "/api/auth/login", null, body) }
-            .getOrElse { throw CloudApiError.Network("login failed") }
+        val response = request("POST", "/api/auth/login", null, body)
         val token = response.optString("token")
-        return if (token.isNotBlank()) Result.success(CloudToken(token)) else Result.failure(CloudApiError.Network("login failed"))
+        if (token.isBlank()) throw CloudApiError.Network("Login response did not contain a session token")
+        CloudToken(token)
     }
 
     override fun logout(token: String): Result<Unit> {
