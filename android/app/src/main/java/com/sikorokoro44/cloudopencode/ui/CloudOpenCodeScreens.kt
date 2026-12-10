@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,17 +88,23 @@ private fun EmptyText(text: String) {
 
 @Composable
 private fun OnboardingScreen(viewModel: CloudOpenCodeViewModel) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+    // Keep the onboarding action reachable on compact phones and with enlarged system fonts.
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Text("Cloud OpenCode", style = MaterialTheme.typography.headlineLarge)
         Text(
             "Chat with free AI models, generate an Android project, build it in the cloud and download an APK — all from your phone.",
             style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(top = 12.dp),
         )
         EmptyText("• Connect GitHub to give every project its own public repository")
         EmptyText("• Builds run in GitHub Actions; no Android Studio needed on the device")
         EmptyText("• Debug APKs and signed releases are delivered by short-lived HTTPS links")
-        Button(onClick = { viewModel.completeOnboarding() }, modifier = Modifier.padding(top = 24.dp)) {
+        Button(onClick = { viewModel.completeOnboarding() }, modifier = Modifier.fillMaxWidth()) {
             Text("Get started")
         }
     }
