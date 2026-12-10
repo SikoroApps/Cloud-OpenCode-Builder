@@ -2,10 +2,22 @@ import type { AiAttemptResult, AiError, AiRunResult, FallbackCandidate } from ".
 import { createOpenCodeProvider } from "./providers/opencode.ts";
 import { createOpenRouterProvider, discoverOpenRouterFreeModels } from "./providers/openrouter.ts";
 
-export const FALLBACK_CHAIN: FallbackCandidate[] = [
+export const OPENCODE_FREE_MODELS: FallbackCandidate[] = [
   { id: "opencode/big-pickle", kind: "opencode", providerID: "opencode", modelID: "big-pickle" },
+  { id: "opencode/beam-free", kind: "opencode", providerID: "opencode", modelID: "beam-free" },
   { id: "opencode/deepseek-v4.1-flash-free", kind: "opencode", providerID: "opencode", modelID: "deepseek-v4.1-flash-free" },
   { id: "opencode/flint-40b-free", kind: "opencode", providerID: "opencode", modelID: "flint-40b-free" },
+  { id: "opencode/hy4-flash-free", kind: "opencode", providerID: "opencode", modelID: "hy4-flash-free" },
+  { id: "opencode/iceman-free", kind: "opencode", providerID: "opencode", modelID: "iceman-free" },
+  { id: "opencode/longcat-2.5-free", kind: "opencode", providerID: "opencode", modelID: "longcat-2.5-free" },
+  { id: "opencode/mimo-v2.6-flash-free", kind: "opencode", providerID: "opencode", modelID: "mimo-v2.6-flash-free" },
+  { id: "opencode/nemotron-3.5-lightning-free", kind: "opencode", providerID: "opencode", modelID: "nemotron-3.5-lightning-free" },
+  { id: "opencode/nemotron-3.5-super-vl-free", kind: "opencode", providerID: "opencode", modelID: "nemotron-3.5-super-vl-free" },
+  { id: "opencode/tidepool-alpha-free", kind: "opencode", providerID: "opencode", modelID: "tidepool-alpha-free" },
+];
+
+export const FALLBACK_CHAIN: FallbackCandidate[] = [
+  ...OPENCODE_FREE_MODELS,
   { id: "openrouter/baidu/ernie-5.5-flash-preview:free", kind: "openrouter", providerID: "openrouter", modelID: "baidu/ernie-5.5-flash-preview:free" },
   { id: "openrouter/google/gemma-4-26b-a4b-it:free", kind: "openrouter", providerID: "openrouter", modelID: "google/gemma-4-26b-a4b-it:free" },
 ];

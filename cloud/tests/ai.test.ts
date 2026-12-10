@@ -2,14 +2,48 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FALLBACK_CHAIN, runAiFallback, isEligibleError } from "../src/ai.ts";
 
-test("fallback chain keeps the required free model order", () => {
-  assert.deepEqual(FALLBACK_CHAIN.map((candidate) => candidate.id), [
+test("fallback chain includes all eleven OpenCode free models before OpenRouter", () => {
+  const openCodeModels = FALLBACK_CHAIN.filter((candidate) => candidate.kind === "opencode");
+  assert.deepEqual(openCodeModels.map((candidate) => candidate.id), [
     "opencode/big-pickle",
+    "opencode/beam-free",
     "opencode/deepseek-v4.1-flash-free",
     "opencode/flint-40b-free",
+    "opencode/hy4-flash-free",
+    "opencode/iceman-free",
+    "opencode/longcat-2.5-free",
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/nemotron-3.5-lightning-free",
+    "opencode/nemotron-3.5-super-vl-free",
+    "opencode/tidepool-alpha-free",
+  ]);
+  assert.deepEqual(FALLBACK_CHAIN.slice(11).map((candidate) => candidate.id), [
     "openrouter/baidu/ernie-5.5-flash-preview:free",
     "openrouter/google/gemma-4-26b-a4b-it:free",
   ]);
+});
+
+
+test("automatic switching tries every OpenCode model in order before OpenRouter", async () => {
+  const calls: string[] = [];
+  const result = await runAiFallback({
+    messages: [{ role: "user", content: "Hello" }],
+    backoffMs: 0,
+    providerFor: (candidate) => ({
+      complete: async () => {
+        calls.push(candidate.id);
+        if (candidate.kind === "opencode") {
+          return { error: { message: "temporarily unavailable", status: 503, kind: "unavailable" } };
+        }
+        return { result: { content: "OPENROUTER_RECOVERED", finishReason: "stop" } };
+      },
+    }),
+  });
+  assert.equal(calls.length, 12);
+  assert.equal(calls.slice(0, 11).every((id) => id.startsWith("opencode/")), true);
+  assert.equal(calls[11], "openrouter/baidu/ernie-5.5-flash-preview:free");
+  assert.equal(result.model, calls[11]);
+  assert.equal(result.content, "OPENROUTER_RECOVERED");
 });
 
 test("eligible errors include rate limit and temporary server errors", () => {
