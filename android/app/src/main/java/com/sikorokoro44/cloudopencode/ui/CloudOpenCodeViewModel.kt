@@ -21,6 +21,7 @@ import com.sikorokoro44.cloudopencode.data.network.ProjectCommit
 import com.sikorokoro44.cloudopencode.data.network.ProjectFile
 import com.sikorokoro44.cloudopencode.data.network.WebSearchResponse
 import com.sikorokoro44.cloudopencode.security.EncryptedTokenStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -225,7 +226,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(message = UiMessage("Enter an email address and a password of at least 8 characters", MessageSeverity.Error)) }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true, message = null) }
             val result = if (register) client.register(email, password) else client.login(email, password)
             result.onSuccess { token ->
@@ -243,7 +244,7 @@ class CloudOpenCodeViewModel(
 
     fun logout() {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = client.logout(token)
             tokenStore.clear()
             clearSession()
@@ -258,7 +259,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshAll(requestedToken: String? = null) {
         val token = requestedToken ?: _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             val me = client.me(token)
             if (me.isFailure) {
@@ -300,7 +301,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshChatHistory() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchHistory(token, _state.value.chatSessionKey) }
+        viewModelScope.launch(Dispatchers.IO) { fetchHistory(token, _state.value.chatSessionKey) }
     }
 
     private suspend fun fetchHistory(token: String, sessionKey: String) {
@@ -322,7 +323,7 @@ class CloudOpenCodeViewModel(
     }
 
     private fun sendChatMessage(token: String, sessionKey: String, content: String, webSearch: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true, message = null) }
             client.sendChat(token, sessionKey, content, webSearch).onSuccess { response: CloudChatResponse ->
                 val currentSession = _state.value.chatSessionKey
@@ -351,7 +352,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshGithub() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchGithub(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchGithub(token) }
     }
 
     private suspend fun fetchGithub(token: String) {
@@ -366,7 +367,7 @@ class CloudOpenCodeViewModel(
 
     fun openGithubOAuth() {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.githubOAuthStart(token).onSuccess { oauth ->
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(oauth.authorizationUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 val opened = runCatching { context.startActivity(intent) }.isSuccess
@@ -397,7 +398,7 @@ class CloudOpenCodeViewModel(
     fun createRepository() {
         val token = _state.value.token ?: return
         val current = _state.value
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.createGithubRepository(token, current.repoNameInput, current.repoDescriptionInput)
                 .onSuccess { repo ->
@@ -412,7 +413,7 @@ class CloudOpenCodeViewModel(
 
     fun selectRepository(fullName: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.selectGithubProject(token, fullName).onSuccess { project ->
                 succeed("Selected ${project.repoFullName}")
@@ -428,7 +429,7 @@ class CloudOpenCodeViewModel(
 
     fun disconnectGithub() {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.githubDisconnect(token).onSuccess { result ->
                 if (result.disconnected) {
                     succeed(if (result.revoked) "GitHub disconnected and token revoked" else "GitHub disconnected")
@@ -444,7 +445,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshFiles() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchFiles(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchFiles(token) }
     }
 
     private suspend fun fetchFiles(token: String) {
@@ -465,7 +466,7 @@ class CloudOpenCodeViewModel(
             return
         }
         val draft = _state.value.fileDraft
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.saveProjectFile(token, path, draft).onSuccess { file ->
                 succeed("Saved ${file.path}")
@@ -482,7 +483,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(message = UiMessage("Enter an AI instruction first", MessageSeverity.Error)) }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.aiEditFiles(token, instruction).onSuccess { result ->
                 succeed("AI edited ${result.applied.size} file(s) with ${result.model}")
@@ -495,7 +496,7 @@ class CloudOpenCodeViewModel(
     fun commitProject() {
         val token = _state.value.token ?: return
         val message = _state.value.commitMessage
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.commitProject(token, message).onSuccess { result ->
                 succeed("Commit ${result.commitId}: ${result.status}")
@@ -508,7 +509,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshCommits() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchCommits(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchCommits(token) }
     }
 
     private suspend fun fetchCommits(token: String) {
@@ -518,7 +519,7 @@ class CloudOpenCodeViewModel(
 
     fun createBuildWorkflow() {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.createBuildWorkflow(token).onSuccess {
                 succeed("Build workflow saved")
                 fetchFiles(token)
@@ -534,7 +535,7 @@ class CloudOpenCodeViewModel(
 
     private fun startBuildWith(workflowPath: String, ref: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.startBuild(token, workflowPath, ref).onSuccess { build ->
                 _state.update {
@@ -568,7 +569,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshBuilds() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchBuilds(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchBuilds(token) }
     }
 
     private suspend fun fetchBuilds(token: String): List<ProjectBuild> {
@@ -581,7 +582,7 @@ class CloudOpenCodeViewModel(
     fun pollBuilds() {
         val token = _state.value.token ?: return
         buildPollJob?.cancel()
-        buildPollJob = viewModelScope.launch {
+        buildPollJob = viewModelScope.launch(Dispatchers.IO) {
             repeat(60) { attempt ->
                 val builds = fetchBuilds(token)
                 if (builds.none { it.status == "queued" || it.status == "in_progress" }) {
@@ -596,7 +597,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshBuild(buildId: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.refreshBuild(token, buildId).onSuccess { build ->
                 succeed("Build ${build.id}: ${build.status} ${build.conclusion ?: ""}")
                 fetchBuilds(token)
@@ -606,7 +607,7 @@ class CloudOpenCodeViewModel(
 
     fun loadBuildLogs(buildId: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.buildLogs(token, buildId).onSuccess { logs ->
                 val text = buildString {
                     if (logs.failedSteps.isNotEmpty()) {
@@ -657,7 +658,7 @@ class CloudOpenCodeViewModel(
             return
         }
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(apkDeliveryLoading = true, apkDeliveryMessage = null) }
             client.buildArtifacts(token, buildId).onSuccess { artifacts ->
                 val preferred = ApkDelivery.preferredArtifact(artifacts)
@@ -715,7 +716,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(apkDeliveryMessage = "Choose a current, non-expired artifact") }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(apkDeliveryLoading = true, apkDeliveryMessage = null) }
             client.apkDownloadLink(token, buildId, artifact.id).onSuccess { link: ApkDownloadLink ->
                 _state.update {
@@ -752,7 +753,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(apkDeliveryMessage = "Choose a current, non-expired artifact") }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(apkDeliveryLoading = true, apkDeliveryMessage = null) }
             client.apkChecksum(token, buildId, artifact.id).onSuccess { checksum ->
                 _state.update {
@@ -787,7 +788,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshTasks() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchTasks(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchTasks(token) }
     }
 
     private suspend fun fetchTasks(token: String) {
@@ -802,7 +803,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(message = UiMessage("Enter a task description first", MessageSeverity.Error)) }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.createTask(token, description).onSuccess { task ->
                 succeed("Task created: ${task.id}")
                 fetchTasks(token)
@@ -812,7 +813,7 @@ class CloudOpenCodeViewModel(
 
     fun updateTask(taskId: String, status: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.updateTask(token, taskId, status).onSuccess {
                 succeed("Task $taskId set to $status")
                 fetchTasks(token)
@@ -822,7 +823,7 @@ class CloudOpenCodeViewModel(
 
     fun cancelTask(taskId: String) {
         val token = _state.value.token ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             client.cancelTask(token, taskId).onSuccess {
                 succeed("Task $taskId cancelled")
                 fetchTasks(token)
@@ -837,7 +838,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(message = UiMessage("Enter an image prompt first", MessageSeverity.Error)) }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.generateImage(token, prompt, 512).onSuccess { image ->
                 succeed("Generated image ${image.id}")
@@ -849,7 +850,7 @@ class CloudOpenCodeViewModel(
 
     fun refreshImages() {
         val token = _state.value.token ?: return
-        viewModelScope.launch { fetchImages(token) }
+        viewModelScope.launch(Dispatchers.IO) { fetchImages(token) }
     }
 
     private suspend fun fetchImages(token: String) {
