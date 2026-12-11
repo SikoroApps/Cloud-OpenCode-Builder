@@ -369,9 +369,10 @@ quotes are in [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
 | GitHub Actions coding worker | **TESTED** (local CLI) | `cloud/src/worker-cli.ts` + `tests`-driven run claimed a task from Turso, ran the real `opencode` CLI (`opencode/big-pickle`), created `hello.txt` with the exact content, and marked the task `succeeded` at `progress: 100`. |
 | Render Free blueprint | **IMPLEMENTED** (not deployed) | `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0`, `CLOUD_REQUIRE_DURABLE_DB=1`, Turso and dispatch secrets unset. |
 | Immediate worker dispatch | **IMPLEMENTED** (not live) | `cloud/src/dispatch.ts` sends `repository_dispatch` after task create/retry; failures are logged and the 5-minute schedule is the fallback. |
-| Turso CI integration | **IMPLEMENTED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. |
+| Turso CI integration | **VERIFIED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. Run `48901498335` passed 2/2. |
 | Full backend suite | **TESTED** | 152 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
 | Production image + Turso | **TESTED** | The image built with `npm ci --omit=dev`, served `/health` 200 against Turso, kept a task across a container replacement, and a one-off worker container ran OpenCode to create `container.txt` with the exact content. |
+| GitHub Actions CI | **VERIFIED** | `Cloud Backend CI` run [48901498335](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335) succeeded: Turso job 2/2, backend 152 pass/2 skipped/0 fail. `Android CI` run [48901498338](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338) succeeded, including the emulator app-launch smoke test. |
 
-Not live yet: the Render service, a GitHub Actions run on GitHub, and the production APK. They need
+Not live yet: the Render service, the GitHub Actions **worker** run on GitHub, and the production APK. They need
 the Turso, Render, OAuth and signing credentials. No paid resource is created by this repository.

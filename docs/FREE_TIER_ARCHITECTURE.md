@@ -262,6 +262,14 @@ All commands were run on the implementation branch.
    after the container was replaced with a new one on the same Turso database;
    a one-off worker container ran OpenCode and stored `container.txt` =
    `hello from container worker` with status `succeeded`.
+7. GitHub Actions `Cloud Backend CI` run
+   [`48901498335`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335)
+   succeeded. The `turso-integration` job ran 2/2 tests against a real `turso dev`
+   server; the `test` job ran 152 pass, 2 skipped, 0 fail.
+8. GitHub Actions `Android CI` run
+   [`48901498338`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338)
+   succeeded, including the `verify` job, the HTTPS backend integration job and
+   the emulator app-launch smoke test.
 
 Not yet verified: Render deployment, GitHub Actions worker run on GitHub,
 production APK download and signature, and physical-device installation. Those
