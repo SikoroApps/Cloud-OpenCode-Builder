@@ -15,6 +15,9 @@ export function validateCloudConfig(
     if (!config.baseUrl.startsWith("https://")) return "CLOUD_BASE_URL must use https in production";
     if (!config.rateLimitEnabled) return "RATE_LIMIT_ENABLED must be 1 in production";
     if (!config.trustProxy) return "TRUST_PROXY must be 1 behind the HTTPS reverse proxy";
+    if (process.env.CLOUD_REQUIRE_DURABLE_DB === "1" && config.database.backend !== "turso") {
+      return "TURSO_DATABASE_URL is required when CLOUD_REQUIRE_DURABLE_DB=1";
+    }
   }
 
   let mobileCallback: URL;

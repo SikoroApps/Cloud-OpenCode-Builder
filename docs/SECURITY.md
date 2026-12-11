@@ -48,10 +48,10 @@
 
 ## Dependency audit
 
-- Automated on every push and weekly: the backend has zero npm dependencies (`npm audit` verified
-  0 findings), and all pinned Gradle coordinates are checked against OSV by
-  `scripts/audit-dependencies.mjs`. Dependabot alerts are enabled and dependency updates are
-  proposed weekly. See `docs/MASTER_COMPLETION_TRACKER.md`.
+- Automated on every push and weekly: the backend has one runtime dependency
+  (`@tursodatabase/serverless`; `npm audit` verified 0 findings), and all pinned Gradle coordinates
+  are checked against OSV by `scripts/audit-dependencies.mjs`. Dependabot alerts are enabled and
+  dependency updates are proposed weekly. See `docs/MASTER_COMPLETION_TRACKER.md`.
 
 ## Phase 9 production controls
 
@@ -59,8 +59,12 @@
   rate limiting is disabled, `TRUST_PROXY` is not enabled, OAuth credentials are incomplete, the
   callback host/path is inconsistent, or the mobile callback scheme is not `cloudopencode:`. No URL
   or credential value appears in the error.
-- The deploy-file checker verifies loopback-only backend binding, persistent SQLite storage, a
-  healthy-backend dependency, Caddy HTTPS termination and security headers.
+- The deploy-file checker verifies loopback-only backend binding, durable storage (Turso or a
+  persistent SQLite volume), a healthy-backend dependency, Caddy HTTPS termination and security
+  headers.
+- Turso credentials (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`) are server and worker secrets only.
+  They are never baked into the Android app, committed, or logged. Render receives them with
+  `sync: false`; the GitHub Actions worker reads them from repository secrets.
 - `npm run generate:key` emits one 32-byte key once to stdout with a stderr warning to store it only
   in a secret manager; it never writes a file.
 - `npm run verify:ai` and `npm run check:release` print only status, names, booleans, blocker codes

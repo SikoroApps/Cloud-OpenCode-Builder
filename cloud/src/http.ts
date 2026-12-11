@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hashPassword, verifyPassword, createUserSession, resolveUserByToken } from "./auth.ts";
 import { getChatHistory, appendChatMessage, runAssistantTurn } from "./chat.ts";
 import { FALLBACK_CHAIN } from "./ai.ts";
+import { dispatchCloudTask } from "./dispatch.ts";
 import {
   getDb,
   insertGithubState,
@@ -426,6 +427,7 @@ async function handleApiRequestInner(
         status: "queued",
         now: Date.now(),
       });
+      void dispatchCloudTask(taskId);
       sendJson(res, 201, { task: cloudTaskDto(findCloudTask(auth.userId, taskId)) });
     } catch (error) {
       sendFeatureError(res, error);
@@ -476,6 +478,7 @@ async function handleApiRequestInner(
       }
       const updated = retryCloudTask(auth.userId, taskId, Date.now());
       if (!updated) throw new ApiRequestError(409, "task_not_retryable");
+      void dispatchCloudTask(taskId);
       sendJson(res, 200, { task: cloudTaskDto(updated) });
     } catch (error) {
       sendFeatureError(res, error);

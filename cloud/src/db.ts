@@ -1,15 +1,26 @@
 import { DatabaseSync } from "node:sqlite";
+import { createTursoDatabase, type SyncDatabase } from "./turso-sync.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-let db: DatabaseSync | null = null;
+let db: SyncDatabase | null = null;
 
-export function getDb(path: string): DatabaseSync {
+export function getDb(path: string): SyncDatabase {
   if (db) return db;
+  if (process.env.TURSO_DATABASE_URL) {
+    db = createTursoDatabase();
+    initializeSchema(db);
+    return db;
+  }
   const dir = dirname(path);
   if (dir) mkdirSync(dir, { recursive: true });
-  db = new DatabaseSync(path);
-  db.exec(`
+  db = new DatabaseSync(path) as unknown as SyncDatabase;
+  initializeSchema(db);
+  return db;
+}
+
+function initializeSchema(database: SyncDatabase): void {
+  database.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE NOT NULL,
@@ -149,7 +160,8 @@ export function getDb(path: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS cloud_tasks_user_created ON cloud_tasks(user_id, created_at DESC);
   `);
-  ensureColumns(db, "cloud_tasks", {
+  ensureColumns(database, "cloud_tasks", {
+    project_id: "TEXT",
     kind: "TEXT NOT NULL DEFAULT 'develop'",
     attempts: "INTEGER NOT NULL DEFAULT 0",
     max_attempts: "INTEGER NOT NULL DEFAULT 3",
@@ -164,15 +176,15 @@ export function getDb(path: string): DatabaseSync {
     last_error: "TEXT",
     result: "TEXT",
   });
-  db.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
-  return db;
+  database.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
 }
+
 
 /**
  * Adds columns to an existing table without dropping data. Older SQLite files
  * created before a column existed are migrated in place.
  */
-function ensureColumns(database: DatabaseSync, table: string, columns: Record<string, string>): void {
+function ensureColumns(database: SyncDatabase, table: string, columns: Record<string, string>): void {
   const existing = new Set(
     (database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
   );

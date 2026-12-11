@@ -17,6 +17,16 @@ export interface CloudConfig {
   codingEngine: "auto" | "opencode" | "ai";
   openCodeCli: string;
   openCodeModel: string;
+  database: {
+    backend: "turso" | "sqlite";
+    tursoUrlSet: boolean;
+    tursoAuthTokenSet: boolean;
+    sqlitePath: string;
+  };
+  workerDispatch: {
+    repo: string;
+    tokenSet: boolean;
+  };
 }
 
 export interface GithubConfig {
@@ -60,6 +70,18 @@ export function loadConfig(): CloudConfig {
   const codingEngine = codingEngineRaw === "opencode" || codingEngineRaw === "ai" ? codingEngineRaw : "auto";
   const workerEnabled = (process.env.CLOUD_WORKER_ENABLED ?? (process.env.NODE_ENV === "production" ? "1" : "0")) !== "0";
   const redirectUri = process.env.GITHUB_OAUTH_REDIRECT_URI || "";
+  const tursoDatabaseUrl = process.env.TURSO_DATABASE_URL || "";
+  const tursoAuthToken = process.env.TURSO_AUTH_TOKEN || "";
+  if (tursoDatabaseUrl && !/^(libsql|turso|https):\/\//.test(tursoDatabaseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(tursoDatabaseUrl)) {
+    throw new Error("TURSO_DATABASE_URL must use libsql://, https://, or a loopback http:// URL");
+  }
+  if (
+    tursoDatabaseUrl &&
+    !tursoAuthToken &&
+    !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(tursoDatabaseUrl)
+  ) {
+    throw new Error("TURSO_AUTH_TOKEN is required for remote Turso databases");
+  }
   if (redirectUri && !/^https:\/\//.test(redirectUri)) {
     throw new Error("GITHUB_OAUTH_REDIRECT_URI must use https");
   }
@@ -97,5 +119,15 @@ export function loadConfig(): CloudConfig {
     codingEngine,
     openCodeCli: process.env.OPENCODE_CLI || "",
     openCodeModel: process.env.OPENCODE_MODEL || "opencode/big-pickle",
+    database: {
+      backend: tursoDatabaseUrl ? "turso" : "sqlite",
+      tursoUrlSet: Boolean(tursoDatabaseUrl),
+      tursoAuthTokenSet: Boolean(tursoAuthToken),
+      sqlitePath: process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite",
+    },
+    workerDispatch: {
+      repo: process.env.CLOUD_WORKER_REPO || "",
+      tokenSet: Boolean(process.env.CLOUD_WORKER_DISPATCH_TOKEN),
+    },
   };
 }

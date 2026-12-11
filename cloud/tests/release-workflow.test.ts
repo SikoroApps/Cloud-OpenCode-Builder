@@ -5,9 +5,10 @@ import { readFileSync } from "node:fs";
 const workflowPath = new URL("../../.github/workflows/android-release.yml", import.meta.url);
 const workflow = readFileSync(workflowPath, "utf8");
 
-test("signed release workflow is manual and secret-gated", () => {
+test("signed release workflow is dispatch/tag triggered and secret-gated", () => {
   assert.match(workflow, /workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /^\s{2}push:/m);
+  assert.match(workflow, /push:\n\s+tags:\n\s+- 'v\*'/);
+  assert.match(workflow, /permissions:\n\s+contents: write/);
   for (const secret of [
     "ANDROID_KEYSTORE_BASE64",
     "ANDROID_KEYSTORE_PASSWORD",
@@ -16,6 +17,13 @@ test("signed release workflow is manual and secret-gated", () => {
   ]) {
     assert.match(workflow, new RegExp(`secrets\\.${secret}`));
   }
+});
+
+test("signed release workflow publishes the verified APK to GitHub Releases", () => {
+  assert.match(workflow, /gh release create/);
+  assert.match(workflow, /gh release upload/);
+  assert.match(workflow, /apk-release-evidence\.txt/);
+  assert.match(workflow, /RELEASE_TAG/);
 });
 
 test("signed release workflow verifies and uploads the APK", () => {

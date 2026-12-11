@@ -238,7 +238,8 @@ Before this change, `/api/tasks` only wrote a database row: no worker ever execu
   fails loudly instead of silently falling back; `ai` skips the CLI.
 - `cloud/src/server.ts` starts the worker when `CLOUD_WORKER_ENABLED=1` (default in production) and
   shuts it down gracefully. The Docker image installs `opencode-ai@1.19.6`.
-- `render.yaml` provides a Render Blueprint with a persistent `/data` disk and `/health` check.
+- `render.yaml` provides the zero-cost Render Blueprint: `plan: free`, no disk, Turso secrets, and
+  `CLOUD_WORKER_ENABLED=0`. Durable data lives in Turso Free; coding jobs run in GitHub Actions.
 
 Verified: **145 backend tests pass** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
 contract with a stub binary, executor validation, task API). The production image was built and
@@ -254,11 +255,12 @@ persisted `hello.txt` as a dirty project file, and marked the task `succeeded` a
 
 Honest limits: the live AI-planner path (`OPENROUTER_API_KEY`) was not exercised because no key is
 available here; the free OpenCode model was used instead. The Render deployment is not created because
-it requires a Render account, a paid plan for the persistent disk, and the OAuth/provider secrets.
-Generated code runs inside the backend container as the non-root `node` user with host GitHub/cloud
-secrets removed from its environment and a fresh temporary workspace per task; OS-level sandboxing
-(separate user/namespace/seccomp, or a per-task container) is still a hardening item because the
-agent's shell can read the container filesystem, including the SQLite file.
+it requires a Render account, a Turso account, and the OAuth/provider secrets. The blueprint itself is
+free; no paid plan or disk is used. Generated code runs inside the backend container as the non-root
+`node` user with host GitHub/cloud secrets removed from its environment and a fresh temporary
+workspace per task; OS-level sandboxing (separate user/namespace/seccomp, or a per-task container) is
+still a hardening item because the agent's shell can read the container filesystem, including the
+local database file when SQLite is used.
 
 ## Phase 9 status — production readiness
 
@@ -271,6 +273,22 @@ Production backend deployment, live OAuth consent, live provider inference, prod
 identity, and physical-device verification remain explicitly **BLOCKED**/**NOT TESTED** because the
 required host, OAuth app, API keys, production key and device are not present here. See
 [`docs/PHASE_9.md`](docs/PHASE_9.md) for exact evidence, run IDs and unresolved blockers.
+
+## Phase 10 status — zero-cost infrastructure
+
+The backend can run on a fully free stack: Render Free for the HTTPS API, Turso Free for durable
+SQLite-compatible storage, GitHub Actions for coding jobs, and GitHub Releases for APKs. The phone is
+not part of the execution path. `render.yaml` now uses `plan: free` with no disk and
+`CLOUD_WORKER_ENABLED=0`; `cloud/src/worker-cli.ts` runs the same durable worker in Actions.
+
+Local evidence: 152 backend tests pass, the Turso durability test passes against a real `turso dev`
+server, and a real OpenCode run through the Actions worker CLI created `hello.txt` with the exact
+content and persisted it in Turso. `npm audit` reports 0 vulnerabilities. See
+[`docs/FREE_TIER_ARCHITECTURE.md`](docs/FREE_TIER_ARCHITECTURE.md) for official free-tier limits,
+setup, cost guards and honest limits.
+
+Not live yet: the Render service, the GitHub Actions worker run on GitHub, and the production APK
+need the account credentials listed in that document. No paid resource is created.
 
 ### Before downloading for production use
 

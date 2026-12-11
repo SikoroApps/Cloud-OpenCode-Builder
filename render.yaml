@@ -1,38 +1,44 @@
 # Render Blueprint for the Cloud OpenCode backend.
 #
-# A persistent disk is required so the SQLite database and uploaded images
-# survive restarts and deploys. Render's free plan does not support disks, so
-# this service uses the smallest paid plan. Deploying it creates a paid
-# resource: review the plan before applying this blueprint.
+# This is the zero-cost profile:
+#   - Render Free web service (spins down after 15 minutes of inactivity)
+#   - Turso Free database over HTTPS (durable; no persistent disk needed)
+#   - GitHub Actions scheduled worker for coding jobs (independent of Render)
+#
+# Render Free has an ephemeral filesystem and does not support persistent disks.
+# Do not add a disk or change `plan` here without accepting a paid service.
 services:
   - type: web
     name: cloud-opencode-backend
     runtime: docker
     rootDir: cloud
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     healthCheckPath: /health
     autoDeploy: true
-    disk:
-      name: cloud-opencode-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: HOST
         value: 0.0.0.0
-      - key: CLOUD_DB_PATH
-        value: /data/cloud-opencode-backend.sqlite
       - key: RATE_LIMIT_ENABLED
         value: "1"
       - key: TRUST_PROXY
         value: "1"
+      # The free web service sleeps, so coding jobs run in GitHub Actions.
       - key: CLOUD_WORKER_ENABLED
+        value: "0"
+      - key: CLOUD_REQUIRE_DURABLE_DB
         value: "1"
       - key: CODING_ENGINE
         value: auto
+      - key: CLOUD_WORKER_REPO
+        value: SikoroApps/Cloud-OpenCode-Builder
       # Set these in the Render dashboard; they are never committed.
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
       - key: CLOUD_BASE_URL
         sync: false
       - key: GITHUB_CLIENT_ID
@@ -50,4 +56,7 @@ services:
       - key: OPENCODE_MODEL
         value: opencode/big-pickle
       - key: OPENROUTER_API_KEY
+        sync: false
+      # Optional: dispatch the GitHub Actions worker immediately on task create.
+      - key: CLOUD_WORKER_DISPATCH_TOKEN
         sync: false

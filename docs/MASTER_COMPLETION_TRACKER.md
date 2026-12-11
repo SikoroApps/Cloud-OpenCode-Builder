@@ -304,7 +304,7 @@ after the named evidence exists; blockers remain explicit.
 
 | Milestone | Status | Evidence / blocker |
 | --- | --- | --- |
-| Dependency vulnerability audit | IMPLEMENTED (locally verified; CI confirmed) | Backend has zero npm dependencies; `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities on 2026-11-25. `scripts/audit-dependencies.mjs` queried OSV for 14 pinned Gradle coordinates: 0 findings after bumping `org.json:json` from `20240303` to `20260814` (GHSA-ghc9-756g-vrcv) and Kotlin plugin from `2.0.21` to `2.4.21` (GHSA-r937-wjx7-w2jp). GitHub vulnerability alerts enabled. CI: Dependency audit `45515748155` and Android CI `45517043317` succeeded on `79828dc`; dependency-graph workflow was fixed with `build-root-directory: android` and later passed on final Phase 9 checkpoint `5a0def3` (`45652195047`, attempt 2). |
+| Dependency vulnerability audit | IMPLEMENTED (locally verified; CI confirmed) | Backend has one runtime dependency (`@tursodatabase/serverless`); `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities on 2026-12-11. `scripts/audit-dependencies.mjs` queried OSV for 14 pinned Gradle coordinates: 0 findings after bumping `org.json:json` from `20240303` to `20260814` (GHSA-ghc9-756g-vrcv) and Kotlin plugin from `2.0.21` to `2.4.21` (GHSA-r937-wjx7-w2jp). GitHub vulnerability alerts enabled. CI: Dependency audit `45515748155` and Android CI `45517043317` succeeded on `79828dc`; dependency-graph workflow was fixed with `build-root-directory: android` and later passed on final Phase 9 checkpoint `5a0def3` (`45652195047`, attempt 2). |
 | API rate limiting and abuse protection | IMPLEMENTED (locally verified; CI confirmed) | Dependency-free fixed-window limiter added for auth, OAuth start, chat/search/image analysis, image generation/tasks and general API traffic; proxy headers honoured only with `TRUST_PROXY=1`; 429 + `Retry-After` and `X-RateLimit-*` headers. The final Phase 9 suite is **118 passed, 0 failed** on `5a0def3`. |
 | GitHub OAuth and repository permission review | IMPLEMENTED (live **BLOCKED**) | Reviewed one-time hashed state, 10-minute expiry, token exchange/encryption/revocation, repo permission checks and per-user project scoping. Fixed a real gap: the callback now verifies that `public_repo` and `workflow` were granted, revokes and rejects reduced-scope tokens, and a regression test covers it. Live browser consent still requires an OAuth App and HTTPS deployment. |
 
@@ -344,7 +344,7 @@ The earlier `cloud_tasks` implementation stored rows but never executed them. Th
 | Production image | **VERIFIED** | Image built; `/health` 200; worker `started`; `opencode --version` 1.19.6; runs as `node`. |
 | Live worker + OpenCode + database | **VERIFIED** | Inside the image, the worker claimed a project task, OpenCode created `hello.txt`, the executor persisted it as a dirty project file, and the task ended `succeeded` with `progress: 100`. |
 | HTTP end-to-end task execution | **VERIFIED** (AI stubbed) | Register → create task → worker claimed → `succeeded`, `progress: 100`, result persisted. Used `CLOUD_AI_STUB=1` for this separate lifecycle check. |
-| Render Blueprint | **IMPLEMENTED** (not deployed) | `render.yaml` defines a Docker web service, `/health`, a 1 GB `/data` disk and unset secret names. Deploying needs a Render account, a paid plan for the disk, and OAuth/provider secrets. |
+| Render Blueprint | **IMPLEMENTED** (not deployed) | `render.yaml` defines a free Docker web service, `/health`, no disk, Turso secrets and `CLOUD_WORKER_ENABLED=0`. Deploying needs a Render account, a Turso account and OAuth/provider secrets; no paid plan is used. |
 
 Backend suite after this work: **145 passed, 0 failed** (`cd cloud && npm test`).
 
@@ -357,3 +357,21 @@ the signed APK on a physical device. A self-signed release run has already valid
 the remaining work is production credentials, live acceptance and device verification. No further
 architectural phase is required for Phases 1–8; remaining feature gaps are listed in
 [`FINAL_AUDIT_REPORT.md`](FINAL_AUDIT_REPORT.md) §15.
+
+## Phase 10 — zero-cost infrastructure (2026-12-11)
+
+The product can run without a paid resource. The design and official free-tier
+quotes are in [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Turso durable database | **TESTED** | `cloud/src/turso-sync.ts` keeps the synchronous data layer; `tests/turso-db.test.ts` passed against a real local `turso dev` server (schema, user/project/file persistence, claim, heartbeat, completion, cancellation, retry, lease recovery). |
+| GitHub Actions coding worker | **TESTED** (local CLI) | `cloud/src/worker-cli.ts` + `tests`-driven run claimed a task from Turso, ran the real `opencode` CLI (`opencode/big-pickle`), created `hello.txt` with the exact content, and marked the task `succeeded` at `progress: 100`. |
+| Render Free blueprint | **IMPLEMENTED** (not deployed) | `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0`, `CLOUD_REQUIRE_DURABLE_DB=1`, Turso and dispatch secrets unset. |
+| Immediate worker dispatch | **IMPLEMENTED** (not live) | `cloud/src/dispatch.ts` sends `repository_dispatch` after task create/retry; failures are logged and the 5-minute schedule is the fallback. |
+| Turso CI integration | **IMPLEMENTED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. |
+| Full backend suite | **TESTED** | 152 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
+| Production image + Turso | **TESTED** | The image built with `npm ci --omit=dev`, served `/health` 200 against Turso, kept a task across a container replacement, and a one-off worker container ran OpenCode to create `container.txt` with the exact content. |
+
+Not live yet: the Render service, a GitHub Actions run on GitHub, and the production APK. They need
+the Turso, Render, OAuth and signing credentials. No paid resource is created by this repository.

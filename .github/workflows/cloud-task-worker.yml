@@ -1,0 +1,61 @@
+name: Cloud task worker
+
+# Durable coding jobs run here, not on the phone and not on the sleeping Render
+# Free web service. Tasks are claimed atomically from Turso, so a scheduled run
+# and a dispatched run can never execute the same task twice.
+
+on:
+  repository_dispatch:
+    types: [cloud-task]
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-task-worker
+  cancel-in-progress: false
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: Install backend dependencies
+        working-directory: cloud
+        run: npm ci --omit=dev
+      - name: Install OpenCode CLI
+        run: npm install -g opencode-ai@1.19.6
+      - name: Show dispatch payload
+        run: echo "requested_task=${{ github.event.client_payload.taskId }}"
+      - name: Check durable database configuration
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+        run: |
+          if [ -z "$TURSO_DATABASE_URL" ]; then
+            echo "::notice::TURSO_DATABASE_URL is not configured; skipping this worker run."
+            echo "SKIP_WORKER=1" >> "$GITHUB_ENV"
+          fi
+      - name: Run worker pass
+        if: env.SKIP_WORKER != '1'
+        working-directory: cloud
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
+          CODING_ENGINE: auto
+          CLOUD_WORKER_MAX_TASKS: "2"
+          CLOUD_WORKER_BUDGET_MS: "900000"
+          OPENCODE_TIMEOUT_MS: "600000"
+        run: node --experimental-strip-types --no-warnings src/worker-cli.ts

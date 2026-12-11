@@ -9,8 +9,10 @@ ENV NODE_ENV=production \
     CLOUD_WORKER_ENABLED=1 \
     CODING_ENGINE=auto
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY src ./src
+
+RUN npm ci --omit=dev
 
 # Real OpenCode coding agent used by the background worker. If a provider key is
 # absent the executor falls back to the configured AI model planner.
