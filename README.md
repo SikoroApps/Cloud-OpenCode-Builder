@@ -236,9 +236,7 @@ OAuth consent, provider keys, production signing identity and physical device) a
 
 ## Phase 9 status — production readiness
 
-Phase 9 preserves Phases 1–8 and the exact five-model fallback order while adding deployable
-configuration, fail-fast production config validation, masked live-AI/release-readiness gates, and
-secret-safe GitHub Actions workflows. Implementation commits: `10c7e0d` → `9974d00` → `86d4c91` →
+Phase 9 added deployable configuration, fail-fast production config validation, masked live-AI/release-readiness gates, and secret-safe GitHub Actions workflows. The current fallback inventory is documented above and in `docs/AI_FALLBACK.md`; it has since expanded beyond the historical five-model list recorded in the original Phase 9 audit. Implementation commits: `10c7e0d` → `9974d00` → `86d4c91` →
 `5a0def3`; test counts progressed 98 → 105 → 111 → 118, all with 0 failures.
 
 Production backend deployment, live OAuth consent, live provider inference, production signing
