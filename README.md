@@ -36,13 +36,28 @@ download signed APKs. Cloud tasks continue running even when the user's phone di
 
 ## AI model system
 
-Free models only. Fallback chain (in priority order):
+Free models only. The fallback system has 11 configured OpenCode models, two configured OpenRouter models, and can append up to 12 additional zero-priced OpenRouter models discovered from the live catalog when `OPENROUTER_API_KEY` is configured.
+
+Configured OpenCode models (priority order):
 
 1. `opencode/big-pickle`
-2. `opencode/deepseek-v4.1-flash-free`
-3. `opencode/flint-40b-free`
-4. `openrouter/baidu/ernie-5.5-flash-preview:free`
-5. `openrouter/google/gemma-4-26b-a4b-it:free`
+2. `opencode/beam-free`
+3. `opencode/deepseek-v4.1-flash-free`
+4. `opencode/flint-40b-free`
+5. `opencode/hy4-flash-free`
+6. `opencode/iceman-free`
+7. `opencode/longcat-2.5-free`
+8. `opencode/mimo-v2.6-flash-free`
+9. `opencode/nemotron-3.5-lightning-free`
+10. `opencode/nemotron-3.5-super-vl-free`
+11. `opencode/tidepool-alpha-free`
+
+Configured OpenRouter models:
+
+12. `openrouter/baidu/ernie-5.5-flash-preview:free`
+13. `openrouter/google/gemma-4-26b-a4b-it:free`
+
+When an OpenRouter key is configured, the backend queries the OpenRouter catalog and appends up to 12 unique models whose IDs end in `:free` and whose prompt and completion prices are both zero. Duplicate IDs are skipped. Catalog failures do not prevent use of the configured fallback chain.
 
 The agent switches to the next available model after eligible provider errors, rate limits or
 exhausted quotas, with bounded per-attempt timeouts and exponential backoff. It avoids infinite
