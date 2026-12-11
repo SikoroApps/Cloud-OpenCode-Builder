@@ -60,7 +60,7 @@ retries; availability is discovered by attempting the next model in order.
 - Image uploads and image understanding.
 - Image generation integration.
 - Real-time web search.
-- Persistent cloud tasks that continue when the phone disconnects.
+- Durable cloud tasks executed by a background worker; they continue when the phone disconnects and recover after a restart.
 - Clear error reporting and recovery.
 
 ## Repository layout
@@ -218,6 +218,47 @@ upload/list/analysis, generation, search and the task lifecycle in addition to A
 authoritative status and remaining external blockers are in
 `docs/MASTER_COMPLETION_TRACKER.md`. Production release gates (deployed HTTPS backend, real GitHub
 OAuth consent, provider keys, production signing identity and physical device) are still outstanding.
+
+## Background execution and OpenCode engine (2026-12-11)
+
+Before this change, `/api/tasks` only wrote a database row: no worker ever executed a task, so
+"tasks continue in the cloud" was not true. This is now implemented:
+
+- `cloud/src/db.ts` adds a durable queue to `cloud_tasks` (attempts, leases, heartbeat,
+  next-attempt time, cancellation flag, progress, result, last error) with an in-place migration.
+- `cloud/src/worker.ts` claims tasks atomically with `UPDATE ... RETURNING`, renews leases with a
+  heartbeat, retries with bounded exponential backoff, marks permanent failures, honours
+  cancellation, and reclaims expired leases after a crash or restart.
+- `cloud/src/task-executor.ts` runs a project task through the coding engine and persists validated
+  file changes as dirty project files. A task with no project is answered by the AI model chain.
+- `cloud/src/providers/opencode-agent.ts` runs the **real OpenCode CLI**
+  (`opencode run --format json --auto --dir <isolated workspace> -m <model>`) in a temporary
+  workspace, parses its JSON events, diffs the workspace, and never forwards host GitHub credentials.
+  `CODING_ENGINE=auto` uses OpenCode when installed and otherwise the AI file planner; `opencode`
+  fails loudly instead of silently falling back; `ai` skips the CLI.
+- `cloud/src/server.ts` starts the worker when `CLOUD_WORKER_ENABLED=1` (default in production) and
+  shuts it down gracefully. The Docker image installs `opencode-ai@1.19.6`.
+- `render.yaml` provides a Render Blueprint with a persistent `/data` disk and `/health` check.
+
+Verified: **145 backend tests pass** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
+contract with a stub binary, executor validation, task API). The production image was built and
+run: `/health` returned 200, the worker logged `started`, `opencode --version` returned `1.19.6`,
+and the process ran as `node`. A task created over HTTP was claimed and completed (`progress: 100`)
+inside the container, and a task created with the worker disabled was executed after a container
+restart with the same data volume.
+
+Verified live: the adapter ran the real `opencode` CLI with the free `opencode/big-pickle` model and
+created `hello.txt` with the exact requested content (6 JSON events, `engine: opencode-cli`). A full
+worker run inside the production image then claimed a project task, executed it through OpenCode,
+persisted `hello.txt` as a dirty project file, and marked the task `succeeded` at `progress: 100`.
+
+Honest limits: the live AI-planner path (`OPENROUTER_API_KEY`) was not exercised because no key is
+available here; the free OpenCode model was used instead. The Render deployment is not created because
+it requires a Render account, a paid plan for the persistent disk, and the OAuth/provider secrets.
+Generated code runs inside the backend container as the non-root `node` user with host GitHub/cloud
+secrets removed from its environment and a fresh temporary workspace per task; OS-level sandboxing
+(separate user/namespace/seccomp, or a per-task container) is still a hardening item because the
+agent's shell can read the container filesystem, including the SQLite file.
 
 ## Phase 9 status — production readiness
 

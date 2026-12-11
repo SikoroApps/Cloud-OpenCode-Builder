@@ -831,6 +831,16 @@ class CloudOpenCodeViewModel(
         }
     }
 
+    fun retryTask(taskId: String) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            client.retryTask(token, taskId).onSuccess {
+                succeed("Task $taskId requeued")
+                fetchTasks(token)
+            }.onFailure { error -> report("Task retry failed", error) }
+        }
+    }
+
     fun generateImage() {
         val token = _state.value.token ?: return
         val prompt = _state.value.imagePrompt.trim()

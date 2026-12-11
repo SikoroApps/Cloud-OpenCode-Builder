@@ -10,6 +10,13 @@ export interface CloudConfig {
   github: GithubConfig;
   rateLimitEnabled: boolean;
   trustProxy: boolean;
+  workerEnabled: boolean;
+  workerPollMs: number;
+  workerLeaseMs: number;
+  taskMaxAttempts: number;
+  codingEngine: "auto" | "opencode" | "ai";
+  openCodeCli: string;
+  openCodeModel: string;
 }
 
 export interface GithubConfig {
@@ -49,6 +56,9 @@ export function loadConfig(): CloudConfig {
   const openCodeBaseUrl = process.env.OPENCODE_BASE_URL || DEFAULTS.openCodeBaseUrl;
   const openCodeApiKey = process.env.OPENCODE_API_KEY || DEFAULTS.openCodeApiKey;
   const openRouterApiKey = process.env.OPENROUTER_API_KEY || DEFAULTS.openRouterApiKey;
+  const codingEngineRaw = (process.env.CODING_ENGINE || "auto").toLowerCase();
+  const codingEngine = codingEngineRaw === "opencode" || codingEngineRaw === "ai" ? codingEngineRaw : "auto";
+  const workerEnabled = (process.env.CLOUD_WORKER_ENABLED ?? (process.env.NODE_ENV === "production" ? "1" : "0")) !== "0";
   const redirectUri = process.env.GITHUB_OAUTH_REDIRECT_URI || "";
   if (redirectUri && !/^https:\/\//.test(redirectUri)) {
     throw new Error("GITHUB_OAUTH_REDIRECT_URI must use https");
@@ -80,5 +90,12 @@ export function loadConfig(): CloudConfig {
     github,
     rateLimitEnabled: (process.env.RATE_LIMIT_ENABLED ?? "1") !== "0",
     trustProxy: (process.env.TRUST_PROXY ?? "0") === "1",
+    workerEnabled,
+    workerPollMs: Math.max(50, Number(process.env.WORKER_POLL_MS || 2_000)),
+    workerLeaseMs: Math.max(1_000, Number(process.env.WORKER_LEASE_MS || 30_000)),
+    taskMaxAttempts: Math.max(1, Math.min(Number(process.env.TASK_MAX_ATTEMPTS || 3), 10)),
+    codingEngine,
+    openCodeCli: process.env.OPENCODE_CLI || "",
+    openCodeModel: process.env.OPENCODE_MODEL || "opencode/big-pickle",
   };
 }

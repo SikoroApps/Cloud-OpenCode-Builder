@@ -2,8 +2,16 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { validateCloudConfig } from "./config-validation.ts";
 import { loadConfig } from "./config.ts";
 import { createApiDependencies, createApiHandler } from "./http.ts";
+import { createDefaultAiFilePlanner } from "./files.ts";
+import { createDevelopmentTaskExecutor } from "./task-executor.ts";
+import { createOpenCodeCliAgent } from "./providers/opencode-agent.ts";
+import { createTaskWorker, type TaskWorker } from "./worker.ts";
 
 console.log("cloud backend module loaded");
+
+let workerHandle: TaskWorker | null = null;
+let shutdownHooksRegistered = false;
+
 export async function startCloudServer(): Promise<void> {
   const config = loadConfig();
   const configError = validateCloudConfig(config);
@@ -31,5 +39,33 @@ export async function startCloudServer(): Promise<void> {
   });
   server.listen(config.port, config.host, () => {
     console.log(`Cloud OpenCode backend listening on http://${config.host}:${config.port}`);
+    if (config.workerEnabled && !workerHandle) {
+      const executor = createDevelopmentTaskExecutor({
+        aiFilePlanner: createDefaultAiFilePlanner(),
+        codingAgent: createOpenCodeCliAgent({
+          cliPath: config.openCodeCli || undefined,
+          model: config.openCodeModel,
+        }),
+        codingEngine: config.codingEngine,
+      });
+      workerHandle = createTaskWorker(executor, {
+        pollIntervalMs: config.workerPollMs,
+        leaseMs: config.workerLeaseMs,
+      });
+      workerHandle.start();
+      console.log(JSON.stringify({ scope: "task-worker", event: "started", codingEngine: config.codingEngine }));
+    }
   });
+
+  if (!shutdownHooksRegistered) {
+    shutdownHooksRegistered = true;
+    const shutdown = (signal: string) => {
+      console.log(JSON.stringify({ scope: "server", event: "shutdown", signal }));
+      const finish = () => server.close(() => process.exit(0));
+      if (workerHandle) workerHandle.stop().then(finish, finish);
+      else finish();
+    };
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    process.once("SIGINT", () => shutdown("SIGINT"));
+  }
 }

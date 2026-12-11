@@ -35,6 +35,8 @@ import {
   findCloudTask,
   listCloudTasks,
   updateCloudTaskStatus,
+  requestCloudTaskCancel,
+  retryCloudTask,
 } from "./db.ts";
 import { loadConfig, type CloudConfig, type GithubConfig } from "./config.ts";
 import { getConfigReadiness, type ReadinessCloudContext } from "./readiness.ts";
@@ -413,7 +415,8 @@ async function handleApiRequestInner(
     try {
       const body = await readJson(req);
       const description = validateTaskDescription(body?.description);
-      const projectId = optionalProjectId(auth.userId, body?.projectId);
+      const requestedProject = body?.projectId ?? findSelectedProject(auth.userId)?.id ?? null;
+      const projectId = optionalProjectId(auth.userId, requestedProject);
       const taskId = randomUUID();
       insertCloudTask({
         id: taskId,
@@ -449,13 +452,30 @@ async function handleApiRequestInner(
         return;
       }
       if (req.method === "DELETE") {
-        const updated = updateCloudTaskStatus(auth.userId, taskId, "cancelled", Date.now());
+        const updated = requestCloudTaskCancel(auth.userId, taskId, Date.now());
         sendJson(res, 200, { task: cloudTaskDto(updated) });
         return;
       }
       const body = await readJson(req);
       if (!isCloudTaskStatus(body?.status)) throw new ApiRequestError(400, "invalid_task_status");
       const updated = updateCloudTaskStatus(auth.userId, taskId, body.status, Date.now());
+      sendJson(res, 200, { task: cloudTaskDto(updated) });
+    } catch (error) {
+      sendFeatureError(res, error);
+    }
+    return;
+  }
+  const taskRetryMatch = path.match(/^\/api\/tasks\/([^/]+)\/retry$/);
+  if (taskRetryMatch && req.method === "POST") {
+    try {
+      const taskId = decodePathSegment(taskRetryMatch[1]);
+      const task = findCloudTask(auth.userId, taskId);
+      if (!task) throw new ApiRequestError(404, "task_not_found");
+      if (task.status !== "failed" && task.status !== "cancelled") {
+        throw new ApiRequestError(409, "task_not_retryable");
+      }
+      const updated = retryCloudTask(auth.userId, taskId, Date.now());
+      if (!updated) throw new ApiRequestError(409, "task_not_retryable");
       sendJson(res, 200, { task: cloudTaskDto(updated) });
     } catch (error) {
       sendFeatureError(res, error);

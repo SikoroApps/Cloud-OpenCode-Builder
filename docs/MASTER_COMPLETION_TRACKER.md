@@ -25,7 +25,7 @@ Status vocabulary:
 | Phase 5 — Deployment and first real APK | **IMPLEMENTED** (live **BLOCKED**) | 60 tests at the Phase 5 gate; deployment checker, GHCR image publish success, Caddy/Compose shape; debug APK delivery and a self-signed signed APK are verified. Real public backend and physical device remain blocked. |
 | Phase 6 — Image uploads and understanding | **IMPLEMENTED** (live understanding **BLOCKED**) | Upload/storage/ownership verified; vision service requires `OPENROUTER_API_KEY`; controlled tests only for understanding. |
 | Phase 7 — Image generation | **COMPLETE** | 3 module tests + HTTP generation test; live Pollinations JPEG generated, stored, re-read after restart and SHA-256 matched. |
-| Phase 8 — Web search and persistent tasks | **COMPLETE** | 5 tests; live DuckDuckGo search returned real results; tasks persisted across a real backend restart. |
+| Phase 8 — Web search and persistent tasks | **IMPLEMENTED** (search **COMPLETE**; task execution plumbing **VERIFIED**, live model run **BLOCKED**) | 5 phase tests plus worker/executor/OpenCode/API tests; live DuckDuckGo search returned real results. Durable worker now claims and executes tasks; live AI/OpenCode execution needs a provider key. |
 
 Backend automated test suite after the APK-delivery/OAuth/provider/scaffold/release work: **96
 passed, 0 failed** (`cd cloud && npm test`). This includes all earlier phase tests plus provider,
@@ -327,6 +327,26 @@ Earlier dependency-submission attempts `45649561354`, `45650183821`, `4565178466
 `45652195047` attempt 1 are retained as **FAILED** GitHub API/rerun failures; the final run passed
 on retry and no failure was hidden. Intermediate Android CI run `45651784935` was **cancelled** by
 concurrency after a newer push.
+
+## Background execution worker (2026-12-11)
+
+The earlier `cloud_tasks` implementation stored rows but never executed them. That gap is closed.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Durable task schema and migration | **VERIFIED** | `cloud_tasks` gained attempts, leases, heartbeat, next-attempt, cancellation, progress, result and last-error columns; `ensureColumns` migrates existing SQLite files. |
+| Atomic claim / duplicate protection | **TESTED** | `claimNextCloudTask` uses one `UPDATE ... RETURNING`; `worker.test.ts` proves two workers cannot claim the same row. |
+| Lease heartbeat, retry and permanent failure | **TESTED** | `worker.test.ts` covers heartbeat, bounded backoff retries and failure after the attempt budget. |
+| Crash/restart recovery | **TESTED + VERIFIED** | Expired leases are requeued or failed (`worker.test.ts`); a task created with the worker disabled was executed after a container restart with the same volume. |
+| Cancellation | **TESTED** | API marks the task cancelled and the worker observes the flag, aborts and does not record a result. |
+| Real OpenCode coding agent | **VERIFIED** (live, free model) | `opencode-agent.ts` runs `opencode run --format json --auto --pure --dir <workspace>`; a live run created `hello.txt` with the exact requested content (6 events, `opencode/big-pickle`). Stub tests cover error detection and secret stripping. |
+| AI planner fallback | **TESTED** | `task-executor.test.ts` covers `auto` fallback and strict `opencode` mode (including unavailable CLI). |
+| Production image | **VERIFIED** | Image built; `/health` 200; worker `started`; `opencode --version` 1.19.6; runs as `node`. |
+| Live worker + OpenCode + database | **VERIFIED** | Inside the image, the worker claimed a project task, OpenCode created `hello.txt`, the executor persisted it as a dirty project file, and the task ended `succeeded` with `progress: 100`. |
+| HTTP end-to-end task execution | **VERIFIED** (AI stubbed) | Register → create task → worker claimed → `succeeded`, `progress: 100`, result persisted. Used `CLOUD_AI_STUB=1` for this separate lifecycle check. |
+| Render Blueprint | **IMPLEMENTED** (not deployed) | `render.yaml` defines a Docker web service, `/health`, a 1 GB `/data` disk and unset secret names. Deploying needs a Render account, a paid plan for the disk, and OAuth/provider secrets. |
+
+Backend suite after this work: **145 passed, 0 failed** (`cd cloud && npm test`).
 
 ## Next action to reach a production release
 

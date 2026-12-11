@@ -55,6 +55,7 @@ interface CloudApiClient {
     fun listTasks(token: String, projectId: String? = null): Result<List<CloudTask>>
     fun updateTask(token: String, taskId: String, status: String): Result<CloudTask>
     fun cancelTask(token: String, taskId: String): Result<CloudTask>
+    fun retryTask(token: String, taskId: String): Result<CloudTask>
 }
 
 class CloudApiClientImpl(
@@ -580,6 +581,13 @@ class CloudApiClientImpl(
             ?: throw CloudApiError.Network("task cancellation failed")
     }
 
+    override fun retryTask(token: String, taskId: String): Result<CloudTask> = runCatching {
+        val encoded = java.net.URLEncoder.encode(taskId, "UTF-8")
+        val response = request("POST", "/api/tasks/$encoded/retry", token, null)
+        response.optJSONObject("task")?.let(::taskFromJson)
+            ?: throw CloudApiError.Network("task retry failed")
+    }
+
     private fun imageFromJson(json: JSONObject): CloudImage = CloudImage(
         id = json.optString("id"),
         projectId = if (json.isNull("projectId")) null else json.optString("projectId"),
@@ -599,6 +607,12 @@ class CloudApiClientImpl(
         projectId = if (json.isNull("projectId")) null else json.optString("projectId"),
         description = json.optString("description"),
         status = json.optString("status"),
+        kind = json.optString("kind", "develop"),
+        progress = json.optInt("progress", 0),
+        attempts = json.optInt("attempts", 0),
+        maxAttempts = json.optInt("maxAttempts", 3),
+        result = if (json.isNull("result")) null else json.optString("result"),
+        lastError = if (json.isNull("lastError")) null else json.optString("lastError"),
         createdAt = json.optLong("createdAt"),
         updatedAt = json.optLong("updatedAt"),
     )
