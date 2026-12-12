@@ -286,11 +286,11 @@ All commands were run on the implementation branch.
    a one-off worker container ran OpenCode and stored `container.txt` =
    `hello from container worker` with status `succeeded`.
 7. GitHub Actions `Cloud Backend CI` run
-   [`48949795810`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795810)
+   [`48950273862`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48950273862)
    succeeded. The `turso-integration` job ran 2/2 tests against a real `turso dev`
    server; the `test` job ran 167 tests: 165 pass, 2 skipped, 0 fail.
 8. GitHub Actions `Android CI` run
-   [`48949795787`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795787)
+   [`48950273900`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48950273900)
    succeeded, including the `verify` job, the HTTPS backend integration job and
    the emulator app-launch smoke test.
 9. Phase 11 worker hardening: a fresh task `worker-proof-task` was seeded in

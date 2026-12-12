@@ -330,9 +330,9 @@ need the account credentials listed in that document. No paid resource is create
   leaving a healthy-looking service with broken requests.
 - Local evidence: 167 tests, 165 pass, 2 skipped; Docker image builds; a container smoke
   test with a Render-style external URL returned `/health` 200 against local SQLite. CI on the fix passed `Cloud Backend CI`
-  ([48949795810](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795810)),
-  `Android CI` ([48949795787](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795787))
-  and `Dependency audit` ([48949795825](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795825)).
+  ([48950273862](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48950273862)),
+  `Android CI` ([48950273900](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48950273900))
+  and `Dependency audit` ([48950273969](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48950273969)).
   The Render service itself is **not live**: it needs a Render account, a Turso database and the
   GitHub OAuth secrets listed in [`docs/RENDER_DEPLOYMENT.md`](docs/RENDER_DEPLOYMENT.md).
 
