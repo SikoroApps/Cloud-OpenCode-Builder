@@ -20,6 +20,8 @@ class HttpsBackendIntegrationTest {
 
         val email = "https-ci-${System.currentTimeMillis()}@example.invalid"
         val token = client.register(email, "password-1234").getOrThrow().token
+        val readiness = client.configReadiness(token).getOrThrow()
+        assertTrue("readiness must accept the authenticated session", readiness.blockers.isNotEmpty() || readiness.readyForLiveOAuth || readiness.readyForLiveAiEditing)
         val githubStatus = client.githubStatus(token).getOrThrow()
         assertEquals(false, githubStatus.configured)
         assertEquals(false, githubStatus.connected)

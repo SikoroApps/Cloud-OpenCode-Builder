@@ -15,7 +15,7 @@ interface CloudApiClient {
     fun isSecureUrl(url: String): Boolean
     fun health(): Result<Unit>
     fun models(): Result<List<String>>
-    fun configReadiness(): Result<ConfigReadiness>
+    fun configReadiness(token: String): Result<ConfigReadiness>
     fun me(token: String): Result<CloudUser>
     fun register(email: String, password: String): Result<CloudToken>
     fun login(email: String, password: String): Result<CloudToken>
@@ -80,8 +80,8 @@ class CloudApiClientImpl(
         stringArray(response.optJSONArray("models"))
     }
 
-    override fun configReadiness(): Result<ConfigReadiness> = runCatching {
-        val response = request("GET", "/api/config/readiness", null, null).optJSONObject("readiness")
+    override fun configReadiness(token: String): Result<ConfigReadiness> = runCatching {
+        val response = request("GET", "/api/config/readiness", token, null).optJSONObject("readiness")
             ?: throw CloudApiError.Network("readiness response missing")
         val github = response.optJSONObject("githubOAuth") ?: throw CloudApiError.Network("readiness github section missing")
         val cloud = response.optJSONObject("cloudBackend") ?: throw CloudApiError.Network("readiness cloud section missing")

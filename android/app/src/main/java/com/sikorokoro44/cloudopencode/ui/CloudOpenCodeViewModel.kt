@@ -270,7 +270,7 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(email = me.getOrNull()?.email ?: _state.value.email) }
             client.models().onSuccess { models -> _state.update { it.copy(models = models) } }
                 .onFailure { error -> report("Model list unavailable", error, changeLoading = false) }
-            client.configReadiness().onSuccess { readiness -> _state.update { it.copy(readiness = readiness) } }
+            client.configReadiness(token).onSuccess { readiness -> _state.update { it.copy(readiness = readiness) } }
                 .onFailure { error -> report("Configuration status unavailable", error, changeLoading = false) }
             fetchHistory(token, _state.value.chatSessionKey)
             fetchGithub(token)
