@@ -5,8 +5,10 @@ import { loadConfig } from "../src/config.ts";
  * Live AI verification for Phase 9.
  *
  * With provider keys configured in the environment, this sends a real request through the
- * unchanged five-model fallback chain and reports only the winning model and attempt outcomes.
- * Without keys, it reports BLOCKED and never invents a successful provider call.
+ * configured fallback chain and reports only the winning model and attempt outcomes.
+ * OpenRouter is primary; OpenCode HTTP models require OPENCODE_BASE_URL. The coding CLI's
+ * free models run anonymously; OPENCODE_API_KEY is optional for Zen account models.
+ * Without a usable provider, it reports BLOCKED and never invents a successful provider call.
  *
  * No prompt content, response content, key, token or Authorization header is printed.
  */
@@ -16,8 +18,11 @@ delete process.env.CLOUD_AI_STUB;
 const config = loadConfig();
 const chain = FALLBACK_CHAIN.map((candidate) => candidate.id);
 const blockers = [];
-if (!config.openCodeApiKey && !config.openRouterApiKey) {
-  blockers.push("no AI provider key is configured");
+const openCodeHttpReady = config.openCodeApiKey && config.openCodeBaseUrlSet;
+if (!openCodeHttpReady && !config.openRouterApiKey) {
+  blockers.push(config.openCodeApiKey
+    ? "OPENCODE_BASE_URL is not set; OpenCode HTTP fallback is unavailable"
+    : "no AI provider key is configured");
 }
 
 let report;

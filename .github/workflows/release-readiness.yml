@@ -48,6 +48,8 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_READINESS_TOKEN || github.token }}
           CLOUD_BASE_URL: ${{ vars.CLOUD_BASE_URL || '' }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
+          OPENCODE_BASE_URL: ${{ secrets.OPENCODE_BASE_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           REQUIRE_LIVE: ${{ inputs.require_live && '1' || '0' }}
         run: |

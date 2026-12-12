@@ -38,11 +38,22 @@ download signed APKs. Cloud tasks continue running even when the user's phone di
 
 Free models only. Fallback chain (in priority order):
 
-1. `opencode/big-pickle`
-2. `opencode/deepseek-v4.1-flash-free`
-3. `opencode/flint-40b-free`
-4. `openrouter/baidu/ernie-5.5-flash-preview:free`
-5. `openrouter/google/gemma-4-26b-a4b-it:free`
+1. `openrouter/google/gemma-4-26b-a4b-it:free`
+2. `openrouter/nvidia/nemotron-3.5-super-vl:free`
+3. `opencode/big-pickle`
+4. `opencode/beam-free`
+5. `opencode/deepseek-v4.1-flash-free`
+6. `opencode/flint-40b-free`
+7. `opencode/hy4-flash-free`
+8. `opencode/iceman-free`
+9. `opencode/longcat-2.5-free`
+10. `opencode/mimo-v2.6-flash-free`
+11. `opencode/nemotron-3.5-lightning-free`
+12. `opencode/nemotron-3.5-super-vl-free`
+13. `opencode/tidepool-alpha-free`
+
+`OPENCODE_MODELS` overrides the OpenCode portion of this list. OpenRouter's live catalog discovery
+inserts additional free models before the OpenCode fallback when a key is present.
 
 The agent switches to the next available model after eligible provider errors, rate limits or
 exhausted quotas, with bounded per-attempt timeouts and exponential backoff. It avoids infinite
@@ -94,7 +105,7 @@ Phase 2 implementation and verification are **complete** on commit `9ccee3d`:
 - Real provider probes returned `MODELTEST` from `opencode/big-pickle`,
   `opencode/deepseek-v4.1-flash-free` and `opencode/flint-40b-free`; OpenRouter free models returned
   real upstream `429` rate-limit responses.
-- SQLite chat history persists across backend restarts; the five-model fallback order and automatic
+- SQLite chat history persists across backend restarts; the then-current five-model fallback order and automatic
   switching are covered by controlled tests.
 
 Permanent production hosting, a TLS domain and backend `OPENROUTER_API_KEY` secret are external
@@ -268,7 +279,7 @@ local database file when SQLite is used.
 
 ## Phase 9 status — production readiness
 
-Phase 9 preserves Phases 1–8 and the exact five-model fallback order while adding deployable
+Phase 9 preserved Phases 1–8 and the then-current five-model fallback order while adding deployable
 configuration, fail-fast production config validation, masked live-AI/release-readiness gates, and
 secret-safe GitHub Actions workflows. Implementation commits: `10c7e0d` → `9974d00` → `86d4c91` →
 `5a0def3`; test counts progressed 98 → 105 → 111 → 118, all with 0 failures.

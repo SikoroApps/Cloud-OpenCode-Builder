@@ -11,6 +11,7 @@ const readiness = getConfigReadiness(config.github, {
   baseUrl: config.baseUrl,
   openRouterApiKeySet: Boolean(config.openRouterApiKey),
   openCodeApiKeySet: Boolean(config.openCodeApiKey),
+  openCodeBaseUrlSet: config.openCodeBaseUrlSet,
 });
 
 const dbPath = process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite";

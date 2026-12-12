@@ -29,6 +29,7 @@ function readinessFor(ready: boolean) {
     baseUrl: ready ? "https://backend.example.invalid" : "http://localhost:8080",
     openRouterApiKeySet: ready,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   return readiness;
 }
@@ -79,7 +80,7 @@ test("deployment readiness reports masked blockers when prerequisites are missin
     "CLOUD_BASE_URL must be an HTTPS URL",
     "GitHub OAuth configuration is not ready",
     "GITHUB_OAUTH_REDIRECT_URI host must match CLOUD_BASE_URL host",
-    "no AI provider key is configured for live AI file planning",
+    "no usable AI provider is configured for live AI file planning",
     "DEPLOYMENT_HEALTH_URL must use https",
     "deployment health check did not return 200",
     "rate limiting must be enabled in production",

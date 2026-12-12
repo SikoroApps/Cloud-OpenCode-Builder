@@ -6,6 +6,11 @@ Final Phase 9 code checkpoint: `5a0def3` (`main`)
 Previous audited checkpoint: `ef6b6b6` (Phases 1–8)
 
 Status vocabulary: **VERIFIED**, **IMPLEMENTED**, **BLOCKED**, **FAILED**, **NOT TESTED**.
+
+> Historical snapshot. Phase 13 supersedes the model order: OpenRouter is primary, the OpenCode
+> catalog is configurable with `OPENCODE_MODELS`, and free OpenCode CLI models run without a key.
+
+
 A masked configuration check is never presented as proof of a live external service.
 
 ## 1. Requirements and preservation

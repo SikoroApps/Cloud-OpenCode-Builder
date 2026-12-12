@@ -2,27 +2,49 @@ import type { AiAttemptResult, AiError, AiRunResult, FallbackCandidate } from ".
 import { createOpenCodeProvider } from "./providers/opencode.ts";
 import { createOpenRouterProvider, discoverOpenRouterFreeModels } from "./providers/openrouter.ts";
 
-export const OPENCODE_FREE_MODELS: FallbackCandidate[] = [
-  { id: "opencode/big-pickle", kind: "opencode", providerID: "opencode", modelID: "big-pickle" },
-  { id: "opencode/beam-free", kind: "opencode", providerID: "opencode", modelID: "beam-free" },
-  { id: "opencode/deepseek-v4.1-flash-free", kind: "opencode", providerID: "opencode", modelID: "deepseek-v4.1-flash-free" },
-  { id: "opencode/flint-40b-free", kind: "opencode", providerID: "opencode", modelID: "flint-40b-free" },
-  { id: "opencode/hy4-flash-free", kind: "opencode", providerID: "opencode", modelID: "hy4-flash-free" },
-  { id: "opencode/iceman-free", kind: "opencode", providerID: "opencode", modelID: "iceman-free" },
-  { id: "opencode/longcat-2.5-free", kind: "opencode", providerID: "opencode", modelID: "longcat-2.5-free" },
-  { id: "opencode/mimo-v2.6-flash-free", kind: "opencode", providerID: "opencode", modelID: "mimo-v2.6-flash-free" },
-  { id: "opencode/nemotron-3.5-lightning-free", kind: "opencode", providerID: "opencode", modelID: "nemotron-3.5-lightning-free" },
-  { id: "opencode/nemotron-3.5-super-vl-free", kind: "opencode", providerID: "opencode", modelID: "nemotron-3.5-super-vl-free" },
-  { id: "opencode/tidepool-alpha-free", kind: "opencode", providerID: "opencode", modelID: "tidepool-alpha-free" },
-];
-
-export const FALLBACK_CHAIN: FallbackCandidate[] = [
-  ...OPENCODE_FREE_MODELS,
-  { id: "openrouter/baidu/ernie-5.5-flash-preview:free", kind: "openrouter", providerID: "openrouter", modelID: "baidu/ernie-5.5-flash-preview:free" },
+export const OPENROUTER_FREE_MODELS: FallbackCandidate[] = [
   { id: "openrouter/google/gemma-4-26b-a4b-it:free", kind: "openrouter", providerID: "openrouter", modelID: "google/gemma-4-26b-a4b-it:free" },
+  { id: "openrouter/nvidia/nemotron-3.5-super-vl:free", kind: "openrouter", providerID: "openrouter", modelID: "nvidia/nemotron-3.5-super-vl:free" },
 ];
 
-const ELIGIBLE_STATUS_CODES = new Set([401, 402, 429, 500, 502, 503, 504]);
+export const OPENCODE_FREE_MODELS: FallbackCandidate[] = (() => {
+  const configured = (process.env.OPENCODE_MODELS || "")
+    .split(",")
+    .map((value) => value.trim().replace(/^opencode\//, ""))
+    .filter(Boolean);
+  const modelIDs = configured.length
+    ? configured
+    : [
+        "big-pickle",
+        "beam-free",
+        "deepseek-v4.1-flash-free",
+        "flint-40b-free",
+        "hy4-flash-free",
+        "iceman-free",
+        "longcat-2.5-free",
+        "mimo-v2.6-flash-free",
+        "nemotron-3.5-lightning-free",
+        "nemotron-3.5-super-vl-free",
+        "tidepool-alpha-free",
+      ];
+  return modelIDs.map((modelID) => ({
+    id: `opencode/${modelID}`,
+    kind: "opencode",
+    providerID: "opencode",
+    modelID,
+  }));
+})();
+
+// OpenRouter is the primary AI provider. OpenCode Zen models remain available as
+// a secondary AI path and as the coding CLI's own model catalog.
+export const FALLBACK_CHAIN: FallbackCandidate[] = [
+  ...OPENROUTER_FREE_MODELS,
+  ...OPENCODE_FREE_MODELS,
+];
+
+// 404 is included because provider model catalogs change; a missing model must
+// advance to the next candidate instead of stopping the chain.
+const ELIGIBLE_STATUS_CODES = new Set([401, 402, 404, 429, 500, 502, 503, 504]);
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 20_000;
 const DEFAULT_BACKOFF_MS = 100;
 const MAX_BACKOFF_MS = 800;
@@ -66,8 +88,9 @@ export async function runAiFallback(input: {
   }
   const discoveredOpenRouter = input.providerFor ? [] : await discoverOpenRouterFreeModels();
   const fallbackChain = [
-    ...FALLBACK_CHAIN,
-    ...discoveredOpenRouter.filter((candidate) => !FALLBACK_CHAIN.some((existing) => existing.id === candidate.id)),
+    ...OPENROUTER_FREE_MODELS,
+    ...discoveredOpenRouter.filter((candidate) => !OPENROUTER_FREE_MODELS.some((existing) => existing.id === candidate.id)),
+    ...OPENCODE_FREE_MODELS,
   ];
   const maxAttempts = Math.max(1, Math.min(input.maxAttempts ?? fallbackChain.length, fallbackChain.length));
   const attempts: AiAttemptResult[] = [];

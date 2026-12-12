@@ -112,6 +112,7 @@ export function createApiDependencies(config: CloudConfig = loadConfig()): ApiDe
       baseUrl: config.baseUrl,
       openRouterApiKeySet: Boolean(config.openRouterApiKey),
       openCodeApiKeySet: Boolean(config.openCodeApiKey),
+      openCodeBaseUrlSet: config.openCodeBaseUrlSet,
     },
     imageAnalysisService: createImageAnalysisService({ openRouterApiKey: config.openRouterApiKey }),
     imageGenerationService: createImageGenerationService(),
@@ -216,6 +217,7 @@ async function handleApiRequestInner(
       baseUrl: String(deps.publicBaseUrl || "http://localhost:8080"),
       openRouterApiKeySet: false,
       openCodeApiKeySet: false,
+      openCodeBaseUrlSet: false,
     };
     sendJson(res, 200, { readiness: getConfigReadiness(deps.githubConfig, cloud) });
     return;

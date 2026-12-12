@@ -5,7 +5,12 @@ Audited 8-phase code checkpoint: `05b1a82609c5c026328ab8e4821a214a91ad91fb` (`ma
 Final Phase 9 code checkpoint: `5a0def3` (see §16)<br>
 Repository: `SikoroApps/Cloud-OpenCode-Builder` (push remote `sikorokoro44/Cloud-OpenCode-Builder`)
 
-Status vocabulary: **VERIFIED**, **IMPLEMENTED**, **BLOCKED**, **FAILED**, **NOT TESTED**.  
+Status vocabulary: **VERIFIED**, **IMPLEMENTED**, **BLOCKED**, **FAILED**, **NOT TESTED**.
+
+> Historical snapshot. Phase 13 supersedes the model order: OpenRouter is primary, the OpenCode
+> catalog is configurable with `OPENCODE_MODELS`, and free OpenCode CLI models run without a key.
+
+
 This report distinguishes code/test evidence from live production evidence. It does not treat a
 green unit test as proof of a live external service.
 

@@ -11,6 +11,7 @@ function config(overrides: Partial<CloudConfig> = {}): CloudConfig {
     baseUrl: "https://builder.example.invalid",
     openCodeBaseUrl: "http://127.0.0.1:49374",
     openCodeApiKey: "",
+    openCodeBaseUrlSet: false,
     openRouterApiKey: "provider-key-marker",
     github: {
       clientId: "client-id-marker",

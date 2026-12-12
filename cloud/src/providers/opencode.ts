@@ -14,12 +14,19 @@ export function createOpenCodeProvider(options: OpenCodeProviderOptions = {}): {
   const config = loadConfig();
   const apiKey = options.apiKey !== undefined ? options.apiKey : config.openCodeApiKey;
   const baseUrl = options.baseUrl !== undefined ? options.baseUrl : config.openCodeBaseUrl;
+  const baseUrlConfigured = options.baseUrl !== undefined || config.openCodeBaseUrlSet;
   const fetchImpl = options.fetchImpl || fetch;
 
   return {
     async complete({ candidate, messages, signal }) {
       if (!apiKey) {
         return { error: { message: "opencode_api_key_not_configured", status: 401, kind: "unauthorized" } };
+      }
+      if (!baseUrlConfigured) {
+        // The CLI's free models can run anonymously, but this HTTP provider
+        // needs both a key and an explicit OpenCode server. The default
+        // loopback URL is not a running server in a Render container.
+        return { error: { message: "opencode_server_not_configured", status: 503, kind: "unavailable" } };
       }
       const prompt = buildPrompt(messages);
       const response = await fetchImpl(`${baseUrl}/api/experimental/generate/text`, {

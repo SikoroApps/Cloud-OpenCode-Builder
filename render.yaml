@@ -62,12 +62,26 @@ services:
         sync: false
       - key: GITHUB_APP_CALLBACK_URL
         value: cloudopencode://github/callback
-      - key: OPENCODE_API_KEY
-        sync: false
-      - key: OPENCODE_MODEL
-        value: opencode/big-pickle
+      # Primary AI provider for the planner and text fallback chain.
       - key: OPENROUTER_API_KEY
         sync: false
+      # Optional OpenCode Zen key. It authenticates the OpenCode CLI's
+      # `opencode/*` models; the HTTP fallback also needs OPENCODE_BASE_URL.
+      - key: OPENCODE_API_KEY
+        sync: false
+      # Optional external OpenCode server for the HTTP fallback. Leave unset for
+      # the OpenCode CLI; the CLI reads OPENCODE_API_KEY directly.
+      # - key: OPENCODE_BASE_URL
+      #   sync: false
+      # Optional. Default is opencode/big-pickle. Set an OpenRouter model such as
+      # openrouter/google/gemma-4-26b-a4b-it:free to run the coding CLI through
+      # OpenRouter when only OPENROUTER_API_KEY is configured.
+      - key: OPENCODE_MODEL
+        value: opencode/big-pickle
+      # Optional comma-separated OpenCode fallback catalog (without the
+      # `opencode/` prefix). Leave unset to use the built-in free list.
+      # - key: OPENCODE_MODELS
+      #   sync: false
       # Optional: dispatch the GitHub Actions worker immediately on task create.
       - key: CLOUD_WORKER_DISPATCH_TOKEN
         sync: false
