@@ -440,7 +440,7 @@ async function handleApiRequestInner(
         status: "queued",
         now: Date.now(),
       });
-      void dispatchCloudTask(taskId);
+      void dispatchCloudTask(taskId, { token: optionalGithubToken(auth.userId, deps) || undefined });
       sendJson(res, 201, { task: cloudTaskDto(findCloudTask(auth.userId, taskId)) });
     } catch (error) {
       sendFeatureError(res, error);
@@ -491,7 +491,7 @@ async function handleApiRequestInner(
       }
       const updated = retryCloudTask(auth.userId, taskId, Date.now());
       if (!updated) throw new ApiRequestError(409, "task_not_retryable");
-      void dispatchCloudTask(taskId);
+      void dispatchCloudTask(taskId, { token: optionalGithubToken(auth.userId, deps) || undefined });
       sendJson(res, 200, { task: cloudTaskDto(updated) });
     } catch (error) {
       sendFeatureError(res, error);
@@ -601,7 +601,7 @@ async function handleApiRequestInner(
         callbackExpiresAt: now + 24 * 60 * 60 * 1000,
         now,
       });
-      void dispatchCloudTask(taskId);
+      void dispatchCloudTask(taskId, { token });
       sendJson(res, 201, {
         project: projectDto(findProjectByRepo(auth.userId, String(project.repoFullName))),
         task: cloudTaskDto(findCloudTask(auth.userId, taskId)),
@@ -1735,6 +1735,21 @@ function safeGithubError(error: unknown): string {
   if (isSafeCode(candidate?.code)) return candidate.code;
   if (isSafeCode(candidate?.message)) return candidate.message;
   return "internal_error";
+}
+
+function optionalGithubToken(userId: string, deps: ApiDependencies): string | null {
+  if (!deps.githubConfig.tokenEncryptionKey) return null;
+  const connection = findGithubConnection(userId);
+  if (!connection) return null;
+  try {
+    return decryptToken({
+      ciphertext: String(connection.ciphertext),
+      iv: String(connection.iv),
+      tag: String(connection.tag),
+    }, deps.githubConfig.tokenEncryptionKey);
+  } catch {
+    return null;
+  }
 }
 
 function requireGithubAccess(userId: string, deps: ApiDependencies): { token: string; login: string; scopes: string } {

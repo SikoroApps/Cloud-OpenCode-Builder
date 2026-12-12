@@ -43,7 +43,7 @@ backend commits the generated files and dispatches the Android build, and the ap
 `app-debug-apk` artifact automatically. The task survives phone disconnection and worker restarts
 because it is claimed from Turso with a lease. See [`docs/APP_BUILDER.md`](docs/APP_BUILDER.md).
 
-Local verification for this change: 179 backend tests (177 passed, 2 skipped), generated scaffold
+Local verification for this change: 180 backend tests (178 passed, 2 skipped), generated scaffold
 assembled successfully with Gradle 8.9 and Android SDK 35, and Android debug/androidTest sources
 compile. Live OpenCode, GitHub OAuth and production deployment still require the credentials and
 merge described in that document; they are not claimed here.
