@@ -241,12 +241,12 @@ Before this change, `/api/tasks` only wrote a database row: no worker ever execu
 - `render.yaml` provides the zero-cost Render Blueprint: `plan: free`, no disk, Turso secrets, and
   `CLOUD_WORKER_ENABLED=0`. Durable data lives in Turso Free; coding jobs run in GitHub Actions.
 
-Verified: **145 backend tests pass** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
-contract with a stub binary, executor validation, task API). The production image was built and
-run: `/health` returned 200, the worker logged `started`, `opencode --version` returned `1.19.6`,
-and the process ran as `node`. A task created over HTTP was claimed and completed (`progress: 100`)
-inside the container, and a task created with the worker disabled was executed after a container
-restart with the same data volume.
+Verified: **152 backend tests pass** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
+contract with a stub binary, executor validation, task API, Turso durability/migration). The
+production image was built and run against Turso: `/health` returned 200, the worker logged
+`started`, `opencode --version` returned `1.19.6`, and the process ran as `node`. A task created
+over HTTP was claimed and completed (`progress: 100`) inside the container, and a task created
+with the worker disabled was executed after a container restart on the same Turso database.
 
 Verified live: the adapter ran the real `opencode` CLI with the free `opencode/big-pickle` model and
 created `hello.txt` with the exact requested content (6 JSON events, `engine: opencode-cli`). A full
