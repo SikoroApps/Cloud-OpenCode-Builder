@@ -25,7 +25,7 @@ Status vocabulary:
 | Phase 5 — Deployment and first real APK | **IMPLEMENTED** (live **BLOCKED**) | 60 tests at the Phase 5 gate; deployment checker, GHCR image publish success, Caddy/Compose shape; debug APK delivery and a self-signed signed APK are verified. Real public backend and physical device remain blocked. |
 | Phase 6 — Image uploads and understanding | **IMPLEMENTED** (live understanding **BLOCKED**) | Upload/storage/ownership verified; vision service requires `OPENROUTER_API_KEY`; controlled tests only for understanding. |
 | Phase 7 — Image generation | **COMPLETE** | 3 module tests + HTTP generation test; live Pollinations JPEG generated, stored, re-read after restart and SHA-256 matched. |
-| Phase 8 — Web search and persistent tasks | **COMPLETE** | 5 tests; live DuckDuckGo search returned real results; tasks persisted across a real backend restart. |
+| Phase 8 — Web search and persistent tasks | **IMPLEMENTED** (search **COMPLETE**; task execution plumbing **VERIFIED**, live model run **BLOCKED**) | 5 phase tests plus worker/executor/OpenCode/API tests; live DuckDuckGo search returned real results. Durable worker now claims and executes tasks; live AI/OpenCode execution needs a provider key. |
 
 Backend automated test suite after the APK-delivery/OAuth/provider/scaffold/release work: **96
 passed, 0 failed** (`cd cloud && npm test`). This includes all earlier phase tests plus provider,
@@ -304,7 +304,7 @@ after the named evidence exists; blockers remain explicit.
 
 | Milestone | Status | Evidence / blocker |
 | --- | --- | --- |
-| Dependency vulnerability audit | IMPLEMENTED (locally verified; CI confirmed) | Backend has zero npm dependencies; `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities on 2026-11-25. `scripts/audit-dependencies.mjs` queried OSV for 14 pinned Gradle coordinates: 0 findings after bumping `org.json:json` from `20240303` to `20260814` (GHSA-ghc9-756g-vrcv) and Kotlin plugin from `2.0.21` to `2.4.21` (GHSA-r937-wjx7-w2jp). GitHub vulnerability alerts enabled. CI: Dependency audit `45515748155` and Android CI `45517043317` succeeded on `79828dc`; dependency-graph workflow was fixed with `build-root-directory: android` and later passed on final Phase 9 checkpoint `5a0def3` (`45652195047`, attempt 2). |
+| Dependency vulnerability audit | IMPLEMENTED (locally verified; CI confirmed) | Backend has one runtime dependency (`@tursodatabase/serverless`); `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities on 2026-12-11. `scripts/audit-dependencies.mjs` queried OSV for 14 pinned Gradle coordinates: 0 findings after bumping `org.json:json` from `20240303` to `20260814` (GHSA-ghc9-756g-vrcv) and Kotlin plugin from `2.0.21` to `2.4.21` (GHSA-r937-wjx7-w2jp). GitHub vulnerability alerts enabled. CI: Dependency audit `45515748155` and Android CI `45517043317` succeeded on `79828dc`; dependency-graph workflow was fixed with `build-root-directory: android` and later passed on final Phase 9 checkpoint `5a0def3` (`45652195047`, attempt 2). |
 | API rate limiting and abuse protection | IMPLEMENTED (locally verified; CI confirmed) | Dependency-free fixed-window limiter added for auth, OAuth start, chat/search/image analysis, image generation/tasks and general API traffic; proxy headers honoured only with `TRUST_PROXY=1`; 429 + `Retry-After` and `X-RateLimit-*` headers. The final Phase 9 suite is **118 passed, 0 failed** on `5a0def3`. |
 | GitHub OAuth and repository permission review | IMPLEMENTED (live **BLOCKED**) | Reviewed one-time hashed state, 10-minute expiry, token exchange/encryption/revocation, repo permission checks and per-user project scoping. Fixed a real gap: the callback now verifies that `public_repo` and `workflow` were granted, revokes and rejects reduced-scope tokens, and a regression test covers it. Live browser consent still requires an OAuth App and HTTPS deployment. |
 
@@ -328,6 +328,26 @@ Earlier dependency-submission attempts `45649561354`, `45650183821`, `4565178466
 on retry and no failure was hidden. Intermediate Android CI run `45651784935` was **cancelled** by
 concurrency after a newer push.
 
+## Background execution worker (2026-12-11)
+
+The earlier `cloud_tasks` implementation stored rows but never executed them. That gap is closed.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Durable task schema and migration | **VERIFIED** | `cloud_tasks` gained attempts, leases, heartbeat, next-attempt, cancellation, progress, result and last-error columns; `ensureColumns` migrates existing SQLite files. |
+| Atomic claim / duplicate protection | **TESTED** | `claimNextCloudTask` uses one `UPDATE ... RETURNING`; `worker.test.ts` proves two workers cannot claim the same row. |
+| Lease heartbeat, retry and permanent failure | **TESTED** | `worker.test.ts` covers heartbeat, bounded backoff retries and failure after the attempt budget. |
+| Crash/restart recovery | **TESTED + VERIFIED** | Expired leases are requeued or failed (`worker.test.ts`); a task created with the worker disabled was executed after a container restart with the same volume. |
+| Cancellation | **TESTED** | API marks the task cancelled and the worker observes the flag, aborts and does not record a result. |
+| Real OpenCode coding agent | **VERIFIED** (live, free model) | `opencode-agent.ts` runs `opencode run --format json --auto --pure --dir <workspace>`; a live run created `hello.txt` with the exact requested content (6 events, `opencode/big-pickle`). Stub tests cover error detection and secret stripping. |
+| AI planner fallback | **TESTED** | `task-executor.test.ts` covers `auto` fallback and strict `opencode` mode (including unavailable CLI). |
+| Production image | **VERIFIED** | Image built; `/health` 200; worker `started`; `opencode --version` 1.19.6; runs as `node`. |
+| Live worker + OpenCode + database | **VERIFIED** | Inside the image, the worker claimed a project task, OpenCode created `hello.txt`, the executor persisted it as a dirty project file, and the task ended `succeeded` with `progress: 100`. |
+| HTTP end-to-end task execution | **VERIFIED** (AI stubbed) | Register → create task → worker claimed → `succeeded`, `progress: 100`, result persisted. Used `CLOUD_AI_STUB=1` for this separate lifecycle check. |
+| Render Blueprint | **IMPLEMENTED** (not deployed) | `render.yaml` defines a free Docker web service, `/health`, no disk, Turso secrets and `CLOUD_WORKER_ENABLED=0`. Deploying needs a Render account, a Turso account and OAuth/provider secrets; no paid plan is used. |
+
+Backend suite after this work: **145 passed, 0 failed** (`cd cloud && npm test`).
+
 ## Next action to reach a production release
 
 Provide the external items above. Then run the documented sequence in `docs/DEPLOYMENT.md`:
@@ -337,3 +357,37 @@ the signed APK on a physical device. A self-signed release run has already valid
 the remaining work is production credentials, live acceptance and device verification. No further
 architectural phase is required for Phases 1–8; remaining feature gaps are listed in
 [`FINAL_AUDIT_REPORT.md`](FINAL_AUDIT_REPORT.md) §15.
+
+## Phase 10 — zero-cost infrastructure (2026-12-11)
+
+The product can run without a paid resource. The design and official free-tier
+quotes are in [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Turso durable database | **TESTED** | `cloud/src/turso-sync.ts` keeps the synchronous data layer; `tests/turso-db.test.ts` passed against a real local `turso dev` server (schema, user/project/file persistence, claim, heartbeat, completion, cancellation, retry, lease recovery). |
+| GitHub Actions coding worker | **TESTED** (local CLI) | `cloud/src/worker-cli.ts` + `tests`-driven run claimed a task from Turso, ran the real `opencode` CLI (`opencode/big-pickle`), created `hello.txt` with the exact content, and marked the task `succeeded` at `progress: 100`. |
+| Render Free blueprint | **IMPLEMENTED** (not deployed) | `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0`, `CLOUD_REQUIRE_DURABLE_DB=1`, Turso and dispatch secrets unset. |
+| Immediate worker dispatch | **IMPLEMENTED** (not live) | `cloud/src/dispatch.ts` sends `repository_dispatch` after task create/retry; failures are logged and the 5-minute schedule is the fallback. |
+| Turso CI integration | **VERIFIED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. Run `48901498335` passed 2/2. |
+| Full backend suite | **TESTED** | 159 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
+| Production image + Turso | **TESTED** | The image built with `npm ci --omit=dev`, served `/health` 200 against Turso, kept a task across a container replacement, and a one-off worker container ran OpenCode to create `container.txt` with the exact content. |
+| GitHub Actions CI | **VERIFIED** | `Cloud Backend CI` run [48901498335](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335) succeeded: Turso job 2/2, backend 158 pass/2 skipped/0 fail. `Android CI` run [48901498338](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338) succeeded, including the emulator app-launch smoke test. |
+
+Not live yet: the Render service, the GitHub Actions **worker** run on GitHub, and the production APK. They need
+the Turso, Render, OAuth and signing credentials. No paid resource is created by this repository.
+
+## Phase 11 — worker hardening, dependency fixes and signing smoke (2026-12-12)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| GitHub Actions worker guard | **TESTED** | `cloud-task-worker.yml` now validates `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, rejects loopback URLs, installs and checks `opencode-ai@1.19.6`, records a run summary and uploads `cloud-task-worker-log`. `tests/worker-workflow.test.ts` and `actionlint` pass. |
+| OpenCode secret isolation | **TESTED** | `SECRET_ENV_DENYLIST` now removes `TURSO_*`, `DATABASE_URL` and `RENDER_*` in addition to GitHub/cloud/signing secrets. A stub-CLI test asserts none reach the child; only the provider inference key is retained. |
+| Real OpenCode worker proof | **VERIFIED** | `worker-proof-task` moved `queued → running → succeeded`; OpenCode created `worker-proof.txt` with the exact content; the file was persisted as a dirty project file in Turso. |
+| Controlled fallback | **TESTED** | `tests/ai.test.ts` drives the real OpenCode and OpenRouter adapters through 11 controlled `429` failures and one OpenRouter success; no live key is used. |
+| Dependency findings | **TESTED** | An OSV audit of the default-branch SBOM found 17 vulnerable Maven coordinates across 45 advisories. `android/build.gradle.kts` forces patched Netty, Guava, protobuf, commons-lang3 and commons-io versions; the `verifyForcedDependencies` Gradle task passed in the signing smoke run, proving the resolved buildscript classpath uses the patched versions. `scripts/audit-dependencies.mjs` reports 34 coordinates with 0 findings. Dependabot alerts remain open on `main` until this branch is merged and the graph is re-submitted. |
+| Signed APK smoke | **TESTED** (test key) | `android-signing-smoke.yml` run [48913957747](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48913957747) passed `verifyForcedDependencies`, assembled the release APK, and `apksigner` verified APK Signature Scheme v2. Package `com.sikorokoro44.cloudopencode`, versionCode 1, versionName 0.1.0, minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256 `13c5b3f53f5c52979c86a279bea56f4d38611d3e9f34063480d6dfb405aedff5`. Artifact `app-release-test-signed`. The same run installed it on an API 35 x86_64 emulator (`Success`), launched `MainActivity` (`Status: ok`) and confirmed `topResumedActivity=com.sikorokoro44.cloudopencode/.MainActivity`. The key is **ephemeral and test-only**; production signing remains **BLOCKED** on the four protected signing secrets. |
+| Phase 11 CI | **VERIFIED** | `Cloud Backend CI` run [48910455499](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455499) passed `turso-integration` and `test`. `Android CI` run [48910455478](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455478) passed `verify` (including `verifyForcedDependencies`), the HTTPS backend integration test and the emulator app-launch smoke test. `Dependency audit` run [48910455559](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455559) passed. |
+| Live GitHub OAuth | **BLOCKED** | Code and tests exist (state expiry, single use, scope check, AES-256-GCM storage, revocation). No `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` or OAuth App is available here. |
+| Live Render deployment | **BLOCKED** | `render.yaml` is ready. No `RENDER_API_KEY`, Render account or Turso database is available; no paid resource was created. |
+| Physical-device APK test | **BLOCKED** | No compatible Android device is attached. The test-signed release APK installs and launches on the CI emulator, but that is not a physical-device test. |

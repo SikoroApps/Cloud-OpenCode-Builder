@@ -20,6 +20,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
@@ -463,24 +464,47 @@ private fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
 private fun TasksScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Cloud tasks", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Describe a change. It runs in the cloud and keeps going if this phone disconnects.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(state.newTaskDescription, viewModel::updateTaskDescription, label = { Text("Description") }, modifier = Modifier.weight(1f))
             Button(onClick = { viewModel.createTask() }, enabled = state.newTaskDescription.isNotBlank()) { Text("Create") }
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { viewModel.refreshTasks() }) { Text("Refresh") }
         }
         LazyColumn(Modifier.weight(1f)) {
             if (state.tasks.isEmpty()) item { EmptyText("No tasks yet.") }
             items(state.tasks) { task ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(8.dp)) {
-                        Text("${task.id}: ${task.status}")
+                        Text("${task.status.uppercase()} \u00b7 ${task.progress}%", style = MaterialTheme.typography.titleSmall)
                         Text(task.description)
+                        if (task.attempts > 0) {
+                            Text("Attempt ${task.attempts} of ${task.maxAttempts}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        task.result?.let { result ->
+                            Text("Result: ${result.take(600)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        task.lastError?.let { error ->
+                            Text(
+                                "Error: ${error.take(300)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = { viewModel.updateTask(task.id, "running") }) { Text("Run") }
-                            Button(onClick = { viewModel.updateTask(task.id, "succeeded") }) { Text("Done") }
-                            Button(onClick = { viewModel.cancelTask(task.id) }) { Text("Cancel") }
+                            if (task.status == "queued" || task.status == "running") {
+                                Button(onClick = { viewModel.cancelTask(task.id) }) { Text("Cancel") }
+                            }
+                            if (task.status == "failed" || task.status == "cancelled") {
+                                Button(onClick = { viewModel.retryTask(task.id) }) { Text("Retry") }
+                            }
                         }
                     }
                 }

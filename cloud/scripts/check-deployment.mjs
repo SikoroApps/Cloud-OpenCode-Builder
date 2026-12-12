@@ -14,12 +14,14 @@ const readiness = getConfigReadiness(config.github, {
 });
 
 const dbPath = process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite";
-let databaseDirectoryWritable = false;
-try {
-  accessSync(dirname(dbPath) || ".", constants.W_OK);
-  databaseDirectoryWritable = true;
-} catch {
-  databaseDirectoryWritable = false;
+let databaseDirectoryWritable = config.database.backend === "turso";
+if (!databaseDirectoryWritable) {
+  try {
+    accessSync(dirname(dbPath) || ".", constants.W_OK);
+    databaseDirectoryWritable = true;
+  } catch {
+    databaseDirectoryWritable = false;
+  }
 }
 
 const healthUrl = process.env.DEPLOYMENT_HEALTH_URL || "";

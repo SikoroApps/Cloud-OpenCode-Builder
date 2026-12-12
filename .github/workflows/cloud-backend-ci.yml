@@ -19,11 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Install backend dependencies
+        working-directory: cloud
+        run: npm ci
       - name: Run backend tests
         working-directory: cloud
         run: npm test
@@ -54,3 +57,43 @@ jobs:
       - name: Verify container image builds
         working-directory: cloud
         run: docker build -t cloud-opencode-backend:ci .
+
+  turso-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install local Turso server
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/turso-cli.tar.gz https://github.com/tursodatabase/turso-cli/releases/download/v1.0.34/turso-cli_Linux_x86_64.tar.gz
+          echo "9eb67f3efece578a6407d1fa535a75e8d7b5cde4f6af3ac1dd79929e99768dc9  /tmp/turso-cli.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/turso-bin
+          tar -xzf /tmp/turso-cli.tar.gz -C /tmp/turso-bin
+          curl -sSLo /tmp/sqld.tar.xz https://github.com/tursodatabase/libsql/releases/download/libsql-server-v0.24.32/libsql-server-x86_64-unknown-linux-gnu.tar.xz
+          echo "71720fc8648c19efef416efebd47145ef59b62e198770533530a858e1336879f  /tmp/sqld.tar.xz" | sha256sum -c -
+          mkdir -p /tmp/sqld-bin
+          tar -xJf /tmp/sqld.tar.xz -C /tmp/sqld-bin
+          echo "/tmp/turso-bin" >> "$GITHUB_PATH"
+          echo "/tmp/sqld-bin/libsql-server-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      - name: Start local Turso server
+        run: |
+          set -euo pipefail
+          nohup turso dev --db-file /tmp/turso-ci.db --port 8099 > /tmp/turso-dev.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8099/health; then break; fi
+            sleep 1
+          done
+          cat /tmp/turso-dev.log
+      - name: Install backend dependencies
+        working-directory: cloud
+        run: npm ci
+      - name: Run Turso durability integration test
+        working-directory: cloud
+        env:
+          TURSO_TEST_URL: http://127.0.0.1:8099
+        run: node --test tests/turso-db.test.ts

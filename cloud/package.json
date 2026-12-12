@@ -13,10 +13,14 @@
     "check:release": "node --experimental-strip-types --no-warnings scripts/check-release-readiness.mjs",
     "generate:key": "node scripts/generate-encryption-key.mjs",
     "verify:ai": "node --experimental-strip-types --no-warnings scripts/verify-ai.mjs",
-    "typecheck": "node --experimental-strip-types --no-warnings --check src/server.ts"
+    "typecheck": "node --experimental-strip-types --no-warnings --check src/server.ts",
+    "worker": "node --experimental-strip-types --no-warnings src/worker-cli.ts"
   },
   "engines": {
     "node": ">=22.0.0"
   },
-  "license": "Proprietary"
+  "license": "Proprietary",
+  "dependencies": {
+    "@tursodatabase/serverless": "1.4.1"
+  }
 }

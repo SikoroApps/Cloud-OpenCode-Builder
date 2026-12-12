@@ -5,10 +5,18 @@ WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \
-    CLOUD_DB_PATH=/data/cloud-opencode-backend.sqlite
+    CLOUD_DB_PATH=/data/cloud-opencode-backend.sqlite \
+    CLOUD_WORKER_ENABLED=1 \
+    CODING_ENGINE=auto
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY src ./src
+
+RUN npm ci --omit=dev
+
+# Real OpenCode coding agent used by the background worker. If a provider key is
+# absent the executor falls back to the configured AI model planner.
+RUN npm install -g opencode-ai@1.19.6
 
 RUN mkdir -p /data && chown -R node:node /app /data
 

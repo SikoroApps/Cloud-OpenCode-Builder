@@ -95,7 +95,7 @@ jobs:
           echo "APK evidence assertions passed."
 
       - name: Upload APK evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: apk-evidence
           path: apk-evidence.txt

@@ -1,15 +1,26 @@
 import { DatabaseSync } from "node:sqlite";
+import { createTursoDatabase, type SyncDatabase } from "./turso-sync.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-let db: DatabaseSync | null = null;
+let db: SyncDatabase | null = null;
 
-export function getDb(path: string): DatabaseSync {
+export function getDb(path: string): SyncDatabase {
   if (db) return db;
+  if (process.env.TURSO_DATABASE_URL) {
+    db = createTursoDatabase();
+    initializeSchema(db);
+    return db;
+  }
   const dir = dirname(path);
   if (dir) mkdirSync(dir, { recursive: true });
-  db = new DatabaseSync(path);
-  db.exec(`
+  db = new DatabaseSync(path) as unknown as SyncDatabase;
+  initializeSchema(db);
+  return db;
+}
+
+function initializeSchema(database: SyncDatabase): void {
+  database.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE NOT NULL,
@@ -131,12 +142,55 @@ export function getDb(path: string): DatabaseSync {
       project_id TEXT,
       description TEXT NOT NULL,
       status TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'develop',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 3,
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      lease_owner TEXT,
+      lease_expires_at INTEGER,
+      heartbeat_at INTEGER,
+      started_at INTEGER,
+      finished_at INTEGER,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      progress INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      result TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS cloud_tasks_user_created ON cloud_tasks(user_id, created_at DESC);
   `);
-  return db;
+  ensureColumns(database, "cloud_tasks", {
+    project_id: "TEXT",
+    kind: "TEXT NOT NULL DEFAULT 'develop'",
+    attempts: "INTEGER NOT NULL DEFAULT 0",
+    max_attempts: "INTEGER NOT NULL DEFAULT 3",
+    next_attempt_at: "INTEGER NOT NULL DEFAULT 0",
+    lease_owner: "TEXT",
+    lease_expires_at: "INTEGER",
+    heartbeat_at: "INTEGER",
+    started_at: "INTEGER",
+    finished_at: "INTEGER",
+    cancel_requested: "INTEGER NOT NULL DEFAULT 0",
+    progress: "INTEGER NOT NULL DEFAULT 0",
+    last_error: "TEXT",
+    result: "TEXT",
+  });
+  database.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
+}
+
+
+/**
+ * Adds columns to an existing table without dropping data. Older SQLite files
+ * created before a column existed are migrated in place.
+ */
+function ensureColumns(database: SyncDatabase, table: string, columns: Record<string, string>): void {
+  const existing = new Set(
+    (database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
+  );
+  for (const [name, definition] of Object.entries(columns)) {
+    if (!existing.has(name)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  }
 }
 
 export function closeDb(): void {
@@ -617,6 +671,13 @@ export function listImages(userId: string, projectId: string | null, limit = 50)
     .all(userId, normalizedLimit) as any[];
 }
 
+const CLOUD_TASK_COLUMNS = `id, user_id AS userId, project_id AS projectId, description, status,
+       kind, attempts, max_attempts AS maxAttempts, next_attempt_at AS nextAttemptAt,
+       lease_owner AS leaseOwner, lease_expires_at AS leaseExpiresAt, heartbeat_at AS heartbeatAt,
+       started_at AS startedAt, finished_at AS finishedAt, cancel_requested AS cancelRequested,
+       progress, last_error AS lastError, result,
+       created_at AS createdAt, updated_at AS updatedAt`;
+
 export function insertCloudTask(input: {
   id: string;
   userId: string;
@@ -624,21 +685,36 @@ export function insertCloudTask(input: {
   description: string;
   status: string;
   now: number;
+  kind?: string;
+  maxAttempts?: number;
 }): void {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
-    `INSERT INTO cloud_tasks (id, user_id, project_id, description, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(input.id, input.userId, input.projectId, input.description, input.status, input.now, input.now);
+    `INSERT INTO cloud_tasks (id, user_id, project_id, description, status, kind, max_attempts, next_attempt_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.projectId,
+    input.description,
+    input.status,
+    input.kind || "develop",
+    Math.max(1, Math.min(Number(input.maxAttempts ?? 3), 10)),
+    input.now,
+    input.now,
+    input.now,
+  );
 }
 
 export function findCloudTask(userId: string, taskId: string): any | undefined {
   return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
-    .prepare(
-      `SELECT id, user_id AS userId, project_id AS projectId, description, status,
-              created_at AS createdAt, updated_at AS updatedAt
-       FROM cloud_tasks WHERE id = ? AND user_id = ?`,
-    )
+    .prepare(`SELECT ${CLOUD_TASK_COLUMNS} FROM cloud_tasks WHERE id = ? AND user_id = ?`)
     .get(taskId, userId) as any;
+}
+
+export function findCloudTaskById(taskId: string): any | undefined {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(`SELECT ${CLOUD_TASK_COLUMNS} FROM cloud_tasks WHERE id = ?`)
+    .get(taskId) as any;
 }
 
 export function listCloudTasks(userId: string, projectId: string | null, limit = 50): any[] {
@@ -646,24 +722,183 @@ export function listCloudTasks(userId: string, projectId: string | null, limit =
   if (projectId) {
     return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
       .prepare(
-        `SELECT id, user_id AS userId, project_id AS projectId, description, status,
-                created_at AS createdAt, updated_at AS updatedAt
-         FROM cloud_tasks WHERE user_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT ?`,
+        `SELECT ${CLOUD_TASK_COLUMNS} FROM cloud_tasks WHERE user_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT ?`,
       )
       .all(userId, projectId, normalizedLimit) as any[];
   }
   return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
-    .prepare(
-      `SELECT id, user_id AS userId, project_id AS projectId, description, status,
-              created_at AS createdAt, updated_at AS updatedAt
-       FROM cloud_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`,
-    )
+    .prepare(`SELECT ${CLOUD_TASK_COLUMNS} FROM cloud_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`)
     .all(userId, normalizedLimit) as any[];
 }
 
 export function updateCloudTaskStatus(userId: string, taskId: string, status: string, now: number): any | undefined {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
-    .prepare("UPDATE cloud_tasks SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-    .run(status, now, taskId, userId);
+    .prepare(
+      `UPDATE cloud_tasks SET status = ?, updated_at = ?,
+         cancel_requested = CASE WHEN ? = 'cancelled' THEN 1 ELSE cancel_requested END
+       WHERE id = ? AND user_id = ?`,
+    )
+    .run(status, now, status, taskId, userId);
   return findCloudTask(userId, taskId);
+}
+
+/**
+ * Atomically claims the oldest runnable task for a worker. A single UPDATE with
+ * a RETURNING clause guarantees two workers cannot both claim the same row.
+ */
+export function claimNextCloudTask(workerId: string, now: number, leaseMs: number): any | undefined {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'running', lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?,
+           started_at = COALESCE(started_at, ?), attempts = attempts + 1, updated_at = ?
+       WHERE id = (
+         SELECT id FROM cloud_tasks
+         WHERE status = 'queued' AND cancel_requested = 0 AND next_attempt_at <= ?
+         ORDER BY created_at ASC LIMIT 1
+       ) AND status = 'queued'
+       RETURNING ${CLOUD_TASK_COLUMNS}`,
+    )
+    .get(workerId, now + leaseMs, now, now, now, now) as any;
+}
+
+export function heartbeatCloudTask(taskId: string, workerId: string, now: number, leaseMs: number): boolean {
+  const result = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(now, now + leaseMs, now, taskId, workerId);
+  return Number(result.changes) > 0;
+}
+
+export function setCloudTaskProgress(taskId: string, workerId: string, progress: number, now: number): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks SET progress = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(Math.max(0, Math.min(100, Math.round(progress))), now, taskId, workerId);
+}
+
+export function isCloudTaskCancellationRequested(taskId: string): boolean {
+  const row = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare("SELECT cancel_requested AS cancelRequested FROM cloud_tasks WHERE id = ?")
+    .get(taskId) as any;
+  return Number(row?.cancelRequested) === 1;
+}
+
+export function completeCloudTask(taskId: string, workerId: string, result: string, now: number): boolean {
+  const outcome = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'succeeded', progress = 100, result = ?, last_error = NULL, finished_at = ?,
+           lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(result, now, now, now, taskId, workerId);
+  return Number(outcome.changes) > 0;
+}
+
+export function requeueCloudTask(taskId: string, workerId: string, error: string, now: number, nextAttemptAt: number): boolean {
+  const outcome = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'queued', last_error = ?, next_attempt_at = ?, lease_owner = NULL,
+           lease_expires_at = NULL, heartbeat_at = NULL, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(error, nextAttemptAt, now, taskId, workerId);
+  return Number(outcome.changes) > 0;
+}
+
+export function failCloudTask(taskId: string, workerId: string, error: string, now: number): boolean {
+  const outcome = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'failed', last_error = ?, finished_at = ?, lease_owner = NULL,
+           lease_expires_at = NULL, heartbeat_at = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(error, now, now, now, taskId, workerId);
+  return Number(outcome.changes) > 0;
+}
+
+export function cancelRunningCloudTask(taskId: string, workerId: string, now: number): boolean {
+  const outcome = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'cancelled', cancel_requested = 1, finished_at = ?, lease_owner = NULL,
+           lease_expires_at = NULL, heartbeat_at = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+    )
+    .run(now, now, now, taskId, workerId);
+  return Number(outcome.changes) > 0;
+}
+
+/**
+ * Requests cancellation. The task is marked cancelled immediately; a running
+ * worker observes the flag on its next heartbeat and aborts the in-flight job.
+ */
+export function requestCloudTaskCancel(userId: string, taskId: string, now: number): any | undefined {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET cancel_requested = 1, status = 'cancelled', updated_at = ?, finished_at = COALESCE(finished_at, ?)
+       WHERE id = ? AND user_id = ? AND status IN ('queued', 'running')`,
+    )
+    .run(now, now, taskId, userId);
+  return findCloudTask(userId, taskId);
+}
+
+/** Requeues a failed or cancelled task so a worker can pick it up again. */
+export function retryCloudTask(userId: string, taskId: string, now: number): any | undefined {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks
+       SET status = 'queued', cancel_requested = 0, attempts = 0, next_attempt_at = ?,
+           lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
+           started_at = NULL, finished_at = NULL, progress = 0, last_error = NULL, updated_at = ?
+       WHERE id = ? AND user_id = ? AND status IN ('failed', 'cancelled')`,
+    )
+    .run(now, now, taskId, userId);
+  return findCloudTask(userId, taskId);
+}
+
+/**
+ * Crash recovery: tasks whose worker stopped heartbeating have an expired lease.
+ * They are requeued (with retry budget) or failed once retries are exhausted.
+ */
+export function reclaimExpiredCloudTaskLeases(now: number): { requeued: number; failed: number } {
+  const database = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite");
+  const expired = database
+    .prepare(
+      `SELECT id, attempts, max_attempts AS maxAttempts FROM cloud_tasks
+       WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?`,
+    )
+    .all(now) as any[];
+  let requeued = 0;
+  let failed = 0;
+  for (const task of expired) {
+    if (Number(task.attempts) >= Number(task.maxAttempts)) {
+      database
+        .prepare(
+          `UPDATE cloud_tasks SET status = 'failed', last_error = 'worker_lease_expired',
+             finished_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+           WHERE id = ? AND status = 'running'`,
+        )
+        .run(now, now, String(task.id));
+      failed += 1;
+    } else {
+      database
+        .prepare(
+          `UPDATE cloud_tasks SET status = 'queued', last_error = 'worker_lease_expired',
+             next_attempt_at = ?, lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL, updated_at = ?
+           WHERE id = ? AND status = 'running'`,
+        )
+        .run(now, now, String(task.id));
+      requeued += 1;
+    }
+  }
+  return { requeued, failed };
 }

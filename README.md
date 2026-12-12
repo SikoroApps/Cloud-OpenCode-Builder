@@ -60,7 +60,7 @@ retries; availability is discovered by attempting the next model in order.
 - Image uploads and image understanding.
 - Image generation integration.
 - Real-time web search.
-- Persistent cloud tasks that continue when the phone disconnects.
+- Durable cloud tasks executed by a background worker; they continue when the phone disconnects and recover after a restart.
 - Clear error reporting and recovery.
 
 ## Repository layout
@@ -219,6 +219,49 @@ authoritative status and remaining external blockers are in
 `docs/MASTER_COMPLETION_TRACKER.md`. Production release gates (deployed HTTPS backend, real GitHub
 OAuth consent, provider keys, production signing identity and physical device) are still outstanding.
 
+## Background execution and OpenCode engine (2026-12-11)
+
+Before this change, `/api/tasks` only wrote a database row: no worker ever executed a task, so
+"tasks continue in the cloud" was not true. This is now implemented:
+
+- `cloud/src/db.ts` adds a durable queue to `cloud_tasks` (attempts, leases, heartbeat,
+  next-attempt time, cancellation flag, progress, result, last error) with an in-place migration.
+- `cloud/src/worker.ts` claims tasks atomically with `UPDATE ... RETURNING`, renews leases with a
+  heartbeat, retries with bounded exponential backoff, marks permanent failures, honours
+  cancellation, and reclaims expired leases after a crash or restart.
+- `cloud/src/task-executor.ts` runs a project task through the coding engine and persists validated
+  file changes as dirty project files. A task with no project is answered by the AI model chain.
+- `cloud/src/providers/opencode-agent.ts` runs the **real OpenCode CLI**
+  (`opencode run --format json --auto --dir <isolated workspace> -m <model>`) in a temporary
+  workspace, parses its JSON events, diffs the workspace, and never forwards host GitHub credentials.
+  `CODING_ENGINE=auto` uses OpenCode when installed and otherwise the AI file planner; `opencode`
+  fails loudly instead of silently falling back; `ai` skips the CLI.
+- `cloud/src/server.ts` starts the worker when `CLOUD_WORKER_ENABLED=1` (default in production) and
+  shuts it down gracefully. The Docker image installs `opencode-ai@1.19.6`.
+- `render.yaml` provides the zero-cost Render Blueprint: `plan: free`, no disk, Turso secrets, and
+  `CLOUD_WORKER_ENABLED=0`. Durable data lives in Turso Free; coding jobs run in GitHub Actions.
+
+Verified: **159 backend tests pass, 2 skipped** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
+contract with a stub binary, executor validation, task API, Turso durability/migration). The
+production image was built and run against Turso: `/health` returned 200, the worker logged
+`started`, `opencode --version` returned `1.19.6`, and the process ran as `node`. A task created
+over HTTP was claimed and completed (`progress: 100`) inside the container, and a task created
+with the worker disabled was executed after a container restart on the same Turso database.
+
+Verified live: the adapter ran the real `opencode` CLI with the free `opencode/big-pickle` model and
+created `hello.txt` with the exact requested content (6 JSON events, `engine: opencode-cli`). A full
+worker run inside the production image then claimed a project task, executed it through OpenCode,
+persisted `hello.txt` as a dirty project file, and marked the task `succeeded` at `progress: 100`.
+
+Honest limits: the live AI-planner path (`OPENROUTER_API_KEY`) was not exercised because no key is
+available here; the free OpenCode model was used instead. The Render deployment is not created because
+it requires a Render account, a Turso account, and the OAuth/provider secrets. The blueprint itself is
+free; no paid plan or disk is used. Generated code runs inside the backend container as the non-root
+`node` user with host GitHub/cloud secrets removed from its environment and a fresh temporary
+workspace per task; OS-level sandboxing (separate user/namespace/seccomp, or a per-task container) is
+still a hardening item because the agent's shell can read the container filesystem, including the
+local database file when SQLite is used.
+
 ## Phase 9 status — production readiness
 
 Phase 9 preserves Phases 1–8 and the exact five-model fallback order while adding deployable
@@ -230,6 +273,46 @@ Production backend deployment, live OAuth consent, live provider inference, prod
 identity, and physical-device verification remain explicitly **BLOCKED**/**NOT TESTED** because the
 required host, OAuth app, API keys, production key and device are not present here. See
 [`docs/PHASE_9.md`](docs/PHASE_9.md) for exact evidence, run IDs and unresolved blockers.
+
+## Phase 10 status — zero-cost infrastructure
+
+The backend can run on a fully free stack: Render Free for the HTTPS API, Turso Free for durable
+SQLite-compatible storage, GitHub Actions for coding jobs, and GitHub Releases for APKs. The phone is
+not part of the execution path. `render.yaml` now uses `plan: free` with no disk and
+`CLOUD_WORKER_ENABLED=0`; `cloud/src/worker-cli.ts` runs the same durable worker in Actions.
+
+Local evidence: 159 backend tests pass, 2 skipped, the Turso durability test passes against a real `turso dev`
+server, and a real OpenCode run through the Actions worker CLI created `worker-proof.txt` with the
+exact content and persisted it in Turso. `npm audit` reports 0 vulnerabilities. The Actions worker
+now validates remote Turso configuration, rejects loopback URLs, records a run summary and uploads
+its log. `android-signing-smoke.yml` is a manual-only proof that the release APK can be assembled,
+signed and verified with an ephemeral test key; it never publishes a release. Production signing
+still requires the protected signing secrets. See
+[`docs/FREE_TIER_ARCHITECTURE.md`](docs/FREE_TIER_ARCHITECTURE.md) for official free-tier limits,
+setup, cost guards and honest limits.
+
+Not live yet: the Render service, the GitHub Actions worker run on GitHub, and the production APK
+need the account credentials listed in that document. No paid resource is created.
+
+### Phase 11 hardening (2026-12-12)
+
+- The Actions worker validates remote Turso configuration, rejects loopback URLs, checks the
+  installed OpenCode CLI, writes a run summary and uploads its log. The OpenCode child environment
+  excludes GitHub, Turso, `DATABASE_URL`, Render, cloud and signing secrets.
+- The test-only signing smoke run
+  [`48913957747`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48913957747)
+  assembled the release APK, passed `verifyForcedDependencies`, and verified APK Signature Scheme v2.
+  It used an ephemeral key: package `com.sikorokoro44.cloudopencode`, versionCode 1, versionName
+  0.1.0, minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256
+  `13c5b3f53f5c52979c86a279bea56f4d38611d3e9f34063480d6dfb405aedff5`. The same run installed the
+  APK on an API 35 x86_64 emulator and launched `MainActivity` (`Status: ok`,
+  `topResumedActivity=com.sikorokoro44.cloudopencode/.MainActivity`). This is **not** a production
+  release; production signing remains blocked on the four protected signing secrets.
+- On commit `4745d98`, `Cloud Backend CI` (including the real Turso integration job), `Android CI`
+  (including `verifyForcedDependencies`, the HTTPS backend integration test and the emulator
+  app-launch test) and the OSV dependency audit all passed.
+- The production-shaped `cloud-opencode:phase11` image built locally and its `/health` endpoint
+  returned `{"status":"ok"}` with the worker disabled and SQLite configured.
 
 ### Before downloading for production use
 

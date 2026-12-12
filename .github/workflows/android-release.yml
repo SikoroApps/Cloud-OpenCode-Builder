@@ -7,9 +7,12 @@ on:
         description: Public HTTPS backend URL baked into the release APK
         required: false
         type: string
+  push:
+    tags:
+      - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-release-${{ github.ref }}
@@ -23,14 +26,14 @@ jobs:
       CLOUD_BASE_URL: ${{ inputs.cloud_base_url || vars.CLOUD_BASE_URL }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - name: Set up Gradle build cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
       - name: Require signing secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -104,14 +107,39 @@ jobs:
             stat -c '%s bytes' "$APK"
           } | tee apk-release-evidence.txt
       - name: Upload signed APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-release-signed
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - name: Upload signed APK verification evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-release-signed-evidence
           path: android/apk-release-evidence.txt
           if-no-files-found: error
+      - name: Publish APK to GitHub Releases
+        working-directory: android
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('apk-{0}-{1}', github.run_number, github.sha) }}
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          test -n "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+          TAG="$RELEASE_TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$APK.sha256" apk-release-evidence.txt --clobber
+          else
+            TARGET_ARGS=()
+            if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+              TARGET_ARGS=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$TAG" "$APK" "$APK.sha256" apk-release-evidence.txt \
+              "${TARGET_ARGS[@]}" \
+              --title "Cloud OpenCode Builder APK $TAG" \
+              --notes "Signed release APK built from $GITHUB_SHA. Verify the attached SHA-256 and apk-release-evidence.txt before installing."
+          fi
+          echo "### APK release" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$TAG" --json url --jq '.url' >> "$GITHUB_STEP_SUMMARY"

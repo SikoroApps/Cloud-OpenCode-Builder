@@ -9,10 +9,20 @@ contains no secret values and never asks for secrets to be pasted into chat or s
 - Process: non-root `node` user.
 - Listen: `HOST=0.0.0.0`, `PORT=8080` by default.
 - Health: `GET /health` returns `{"status":"ok"}`; the Dockerfile includes a `HEALTHCHECK`.
-- Persistence: SQLite at `CLOUD_DB_PATH`, default `/data/cloud-opencode-backend.sqlite` in the image.
-  Mount a durable volume at `/data`. Losing this volume loses users, sessions and project state.
+- Persistence: use Turso (`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`) or SQLite at `CLOUD_DB_PATH`
+  (default `/data/cloud-opencode-backend.sqlite` in the image). SQLite requires a durable volume at
+  `/data`; losing it loses users, sessions and project state. Render Free has no persistent disk, so
+  the free deployment uses Turso. See [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
 - TLS: terminate HTTPS at the hosting platform or a reverse proxy. The Android client rejects
   non-HTTPS backend URLs.
+
+## Zero-cost deployment
+
+The supported zero-cost shape is Render Free (HTTPS API) + Turso Free (durable database) + GitHub
+Actions (coding jobs). `render.yaml` already uses `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0` and
+`CLOUD_REQUIRE_DURABLE_DB=1`. Do not attach a disk to a Free service: persistent disks are a paid
+Render feature. Setup, limits and cost guards are in
+[`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
 
 ## Build and run
 
@@ -76,7 +86,11 @@ A host, DNS domain and configured secrets are still required, and no credential 
 | Variable | Purpose |
 | --- | --- |
 | `PORT`, `HOST` | Bind address; defaults are `8080` and `0.0.0.0`. |
-| `CLOUD_DB_PATH` | SQLite path; must be on the persistent volume in production. |
+| `CLOUD_DB_PATH` | SQLite path for local or paid-volume deployments; ignored when Turso is configured. |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database URL and token; enables durable storage without a disk. |
+| `CLOUD_REQUIRE_DURABLE_DB` | Set to `1` in production to refuse startup when Turso is missing. |
+| `CLOUD_WORKER_ENABLED` | `1` runs the in-process worker (paid/VM hosts); `0` leaves jobs to GitHub Actions. |
+| `CLOUD_WORKER_REPO`, `CLOUD_WORKER_DISPATCH_TOKEN` | Optional immediate `repository_dispatch` trigger for the Actions worker. |
 | `CLOUD_BASE_URL` | Public HTTPS base URL used for browser download links and OAuth. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | OAuth App credentials. |
 | `GITHUB_OAUTH_REDIRECT_URI` | HTTPS callback URL for the deployed backend. |

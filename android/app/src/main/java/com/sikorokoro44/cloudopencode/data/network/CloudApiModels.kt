@@ -220,6 +220,12 @@ data class CloudTask(
     val projectId: String?,
     val description: String,
     val status: String,
+    val kind: String = "develop",
+    val progress: Int = 0,
+    val attempts: Int = 0,
+    val maxAttempts: Int = 3,
+    val result: String? = null,
+    val lastError: String? = null,
     val createdAt: Long,
     val updatedAt: Long,
 )
