@@ -4,6 +4,7 @@ import { loadConfig } from "./config.ts";
 import { createApiDependencies, createApiHandler } from "./http.ts";
 import { createDefaultAiFilePlanner } from "./files.ts";
 import { createDevelopmentTaskExecutor } from "./task-executor.ts";
+import { initializeDatabase } from "./db.ts";
 import { createOpenCodeCliAgent } from "./providers/opencode-agent.ts";
 import { createTaskWorker, type TaskWorker } from "./worker.ts";
 
@@ -16,6 +17,14 @@ export async function startCloudServer(): Promise<void> {
   const config = loadConfig();
   const configError = validateCloudConfig(config);
   if (configError) throw new Error(`invalid_cloud_config: ${configError}`);
+  try {
+    initializeDatabase();
+    console.log(JSON.stringify({ scope: "database", event: "initialized", backend: config.database.backend }));
+  } catch {
+    // Do not log the driver error: it can contain connection details.
+    console.error(JSON.stringify({ scope: "database", event: "initialization_failed" }));
+    throw new Error("database_initialization_failed");
+  }
   const apiHandler = createApiHandler(createApiDependencies(config));
   console.log(`starting cloud backend on ${config.host}:${config.port}`);
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

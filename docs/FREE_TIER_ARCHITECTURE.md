@@ -184,15 +184,22 @@ Render, not in the Android app and not in source.
 Create a Render Blueprint from `render.yaml`. Set:
 
 - `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
-- `CLOUD_BASE_URL` — the `https://...onrender.com` URL
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
-- `GITHUB_OAUTH_REDIRECT_URI` — `https://.../api/github/oauth/callback`
-- `GITHUB_TOKEN_ENCRYPTION_KEY` — run `npm run generate:key` in `cloud/`
+- `GITHUB_TOKEN_ENCRYPTION_KEY` — the Blueprint asks Render to generate a
+  base64-encoded 256-bit value; alternatively run `npm run generate:key` in `cloud/`
 - `OPENROUTER_API_KEY` — optional
 - `CLOUD_WORKER_DISPATCH_TOKEN` — optional
 
+`CLOUD_BASE_URL` and `GITHUB_OAUTH_REDIRECT_URI` are **not required** for a normal
+`https://<service>.onrender.com` deployment. The backend derives both from Render's
+`RENDER_EXTERNAL_URL`. Set them only for a custom domain; their hosts must match, and the GitHub
+OAuth App callback must use the same public URL. The exact runbook is
+[`RENDER_DEPLOYMENT.md`](RENDER_DEPLOYMENT.md).
+
 The blueprint sets `CLOUD_REQUIRE_DURABLE_DB=1`. If Turso is missing, the
-backend refuses to start instead of silently writing to ephemeral storage.
+backend refuses to start instead of silently writing to ephemeral storage. The server also opens
+Turso and applies the schema before listening, so a bad URL, token or unreachable database fails the
+deploy instead of leaving a healthy-looking service with broken requests.
 
 ### 4. Verify
 
@@ -258,7 +265,7 @@ healthy until `/health` is 200 and the worker summary shows a real task.
 
 All commands were run on the implementation branch.
 
-1. Full backend suite: `159` pass, `2` skipped (the Turso tests skip when no
+1. Full backend suite: `165` pass, `2` skipped (the Turso tests skip when no
    local Turso server is configured), `0` fail.
 2. Turso integration test against a real local `turso dev` server:
    `tests/turso-db.test.ts` — `2` pass, `0` fail. It covers schema creation,
@@ -281,7 +288,7 @@ All commands were run on the implementation branch.
 7. GitHub Actions `Cloud Backend CI` run
    [`48901498335`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335)
    succeeded. The `turso-integration` job ran 2/2 tests against a real `turso dev`
-   server; the `test` job ran 159 pass, 2 skipped, 0 fail.
+   server; the `test` job ran 158 pass, 2 skipped, 0 fail.
 8. GitHub Actions `Android CI` run
    [`48901498338`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338)
    succeeded, including the `verify` job, the HTTPS backend integration job and

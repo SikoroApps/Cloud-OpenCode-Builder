@@ -23,6 +23,13 @@ function config(overrides: Partial<CloudConfig> = {}): CloudConfig {
     },
     rateLimitEnabled: true,
     trustProxy: true,
+    database: {
+      backend: "sqlite",
+      tursoUrlSet: false,
+      tursoAuthTokenSet: false,
+      tursoLoopback: false,
+      sqlitePath: "cloud-opencode-backend.sqlite",
+    },
   };
   return {
     ...base,

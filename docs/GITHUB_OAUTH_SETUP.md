@@ -105,9 +105,9 @@ Android app and not in the public repository.
 | --- | --- | --- | --- |
 | `GITHUB_CLIENT_ID` | OAuth App page | Backend environment / secret manager | Public identifier, but still server-side only |
 | `GITHUB_CLIENT_SECRET` | **Generate a new client secret** | Backend secret manager only | Shown once; never commit or log |
-| `GITHUB_OAUTH_REDIRECT_URI` | Same string as GitHub callback URL | Backend environment | Must match exactly |
-| `GITHUB_TOKEN_ENCRYPTION_KEY` | Generated in step 3 | Backend secret manager | Base64 of 32 bytes |
-| `CLOUD_BASE_URL` | Your deployed HTTPS backend root | Backend environment and Android build config | Example: `https://builder.example.com` |
+| `GITHUB_OAUTH_REDIRECT_URI` | Same string as GitHub callback URL | Backend environment | Must match exactly. On Render it defaults to `<RENDER_EXTERNAL_URL>/api/github/oauth/callback`; set it only to override that value. |
+| `GITHUB_TOKEN_ENCRYPTION_KEY` | Generated in step 3 | Backend secret manager | Base64 of 32 bytes. The Render Blueprint generates this value. |
+| `CLOUD_BASE_URL` | Your deployed HTTPS backend root | Backend environment and Android build config | Example: `https://builder.example.com`. On Render it defaults to `RENDER_EXTERNAL_URL`; set it only for a custom domain. |
 | `GITHUB_APP_CALLBACK_URL` | Optional | Backend environment | Defaults to `cloudopencode://github/callback`; do not change unless the Android deep-link config matches |
 | `OPENCODE_API_KEY` or `OPENROUTER_API_KEY` | Your AI provider | Backend secret manager | Needed for live AI file planning in Batch 4.3 |
 
@@ -133,6 +133,13 @@ OPENCODE_API_KEY=<optional-live-ai-key>
 ```
 
 The repository already ignores `.env` and `.env.*` files. Never remove those ignore rules.
+
+On Render, use the Render secret store instead of a `.env` file. The backend derives
+`CLOUD_BASE_URL` and `GITHUB_OAUTH_REDIRECT_URI` from `RENDER_EXTERNAL_URL` when they are absent, so
+a normal `https://<service>.onrender.com` deployment only needs the two OAuth App values and the
+generated encryption key. The OAuth App callback must still be the exact deployed URL:
+`https://<service>.onrender.com/api/github/oauth/callback`. See
+[`RENDER_DEPLOYMENT.md`](RENDER_DEPLOYMENT.md).
 
 Restart the backend after changing environment values. The backend reads configuration at process
 startup through `cloud/src/config.ts`.

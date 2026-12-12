@@ -7,7 +7,8 @@ let db: SyncDatabase | null = null;
 
 export function getDb(path: string): SyncDatabase {
   if (db) return db;
-  if (process.env.TURSO_DATABASE_URL) {
+  const tursoUrl = (process.env.TURSO_DATABASE_URL || "").trim();
+  if (tursoUrl) {
     db = createTursoDatabase();
     initializeSchema(db);
     return db;
@@ -17,6 +18,16 @@ export function getDb(path: string): SyncDatabase {
   db = new DatabaseSync(path) as unknown as SyncDatabase;
   initializeSchema(db);
   return db;
+}
+
+/**
+ * Opens the configured database and applies the idempotent schema before the
+ * server starts listening. This makes a missing/invalid Turso URL or token a
+ * startup failure instead of a healthy-looking service whose first request
+ * fails.
+ */
+export function initializeDatabase(): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite");
 }
 
 function initializeSchema(database: SyncDatabase): void {

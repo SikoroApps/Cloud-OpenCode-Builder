@@ -21,6 +21,7 @@ export interface CloudConfig {
     backend: "turso" | "sqlite";
     tursoUrlSet: boolean;
     tursoAuthTokenSet: boolean;
+    tursoLoopback: boolean;
     sqlitePath: string;
   };
   workerDispatch: {
@@ -51,6 +52,41 @@ const DEFAULTS = {
   githubAppCallbackUrl: "cloudopencode://github/callback",
 };
 
+export const GITHUB_OAUTH_CALLBACK_PATH = "/api/github/oauth/callback";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function envValue(name: string): string {
+  return (process.env[name] || "").trim();
+}
+
+function normalizeBaseUrl(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+/**
+ * Render injects RENDER_EXTERNAL_URL for every web service. Deriving the
+ * public base URL from it removes a common deployment failure: forgetting to
+ * set CLOUD_BASE_URL (or setting it with a different host than the OAuth
+ * callback). An explicit CLOUD_BASE_URL still wins for custom domains.
+ */
+function publicBaseUrl(): string {
+  const explicit = envValue("CLOUD_BASE_URL");
+  if (explicit) return normalizeBaseUrl(explicit);
+  const external = envValue("RENDER_EXTERNAL_URL");
+  if (external) return normalizeBaseUrl(external);
+  const hostname = envValue("RENDER_EXTERNAL_HOSTNAME");
+  if (hostname) return `https://${hostname}`;
+  return DEFAULTS.baseUrl;
+}
+
+function isLoopbackUrl(value: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(value).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function loadTokenEncryptionKey(): Buffer | null {
   const encoded = process.env.GITHUB_TOKEN_ENCRYPTION_KEY;
   if (!encoded) return null;
@@ -62,31 +98,43 @@ function loadTokenEncryptionKey(): Buffer | null {
 export function loadConfig(): CloudConfig {
   const port = Number(process.env.PORT || DEFAULTS.port);
   const host = process.env.HOST || DEFAULTS.host;
-  const baseUrl = process.env.CLOUD_BASE_URL || DEFAULTS.baseUrl;
+  const baseUrl = publicBaseUrl();
   const openCodeBaseUrl = process.env.OPENCODE_BASE_URL || DEFAULTS.openCodeBaseUrl;
   const openCodeApiKey = process.env.OPENCODE_API_KEY || DEFAULTS.openCodeApiKey;
   const openRouterApiKey = process.env.OPENROUTER_API_KEY || DEFAULTS.openRouterApiKey;
   const codingEngineRaw = (process.env.CODING_ENGINE || "auto").toLowerCase();
   const codingEngine = codingEngineRaw === "opencode" || codingEngineRaw === "ai" ? codingEngineRaw : "auto";
   const workerEnabled = (process.env.CLOUD_WORKER_ENABLED ?? (process.env.NODE_ENV === "production" ? "1" : "0")) !== "0";
-  const redirectUri = process.env.GITHUB_OAUTH_REDIRECT_URI || "";
-  const tursoDatabaseUrl = process.env.TURSO_DATABASE_URL || "";
-  const tursoAuthToken = process.env.TURSO_AUTH_TOKEN || "";
-  if (tursoDatabaseUrl && !/^(libsql|turso|https):\/\//.test(tursoDatabaseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(tursoDatabaseUrl)) {
-    throw new Error("TURSO_DATABASE_URL must use libsql://, https://, or a loopback http:// URL");
+  const explicitRedirectUri = envValue("GITHUB_OAUTH_REDIRECT_URI");
+  const redirectUri = explicitRedirectUri || (
+    baseUrl.startsWith("https://") ? new URL(GITHUB_OAUTH_CALLBACK_PATH, baseUrl).toString() : ""
+  );
+  const tursoDatabaseUrl = envValue("TURSO_DATABASE_URL");
+  const tursoAuthToken = envValue("TURSO_AUTH_TOKEN");
+  const tursoLoopback = tursoDatabaseUrl ? isLoopbackUrl(tursoDatabaseUrl) : false;
+  if (tursoDatabaseUrl) {
+    let parsed: URL;
+    try {
+      parsed = new URL(tursoDatabaseUrl);
+    } catch {
+      throw new Error("TURSO_DATABASE_URL must be an absolute URL");
+    }
+    if (!parsed.hostname) throw new Error("TURSO_DATABASE_URL must be an absolute URL");
+    const protocol = parsed.protocol;
+    const allowedProtocol = protocol === "libsql:" || protocol === "turso:" || protocol === "https:" ||
+      (protocol === "http:" && tursoLoopback);
+    if (!allowedProtocol) {
+      throw new Error("TURSO_DATABASE_URL must use libsql://, https://, or a loopback http:// URL");
+    }
   }
-  if (
-    tursoDatabaseUrl &&
-    !tursoAuthToken &&
-    !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(tursoDatabaseUrl)
-  ) {
+  if (tursoDatabaseUrl && !tursoAuthToken && !tursoLoopback) {
     throw new Error("TURSO_AUTH_TOKEN is required for remote Turso databases");
   }
   if (redirectUri && !/^https:\/\//.test(redirectUri)) {
     throw new Error("GITHUB_OAUTH_REDIRECT_URI must use https");
   }
   const github: GithubConfig = {
-    clientId: process.env.GITHUB_CLIENT_ID || "",
+    clientId: envValue("GITHUB_CLIENT_ID"),
     clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
     redirectUri,
     appCallbackUrl: process.env.GITHUB_APP_CALLBACK_URL || DEFAULTS.githubAppCallbackUrl,
@@ -123,6 +171,7 @@ export function loadConfig(): CloudConfig {
       backend: tursoDatabaseUrl ? "turso" : "sqlite",
       tursoUrlSet: Boolean(tursoDatabaseUrl),
       tursoAuthTokenSet: Boolean(tursoAuthToken),
+      tursoLoopback,
       sqlitePath: process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite",
     },
     workerDispatch: {
