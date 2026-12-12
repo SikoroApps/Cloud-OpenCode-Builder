@@ -198,13 +198,29 @@ backend refuses to start instead of silently writing to ephemeral storage.
 
 ```bash
 curl -fsS https://<render-service>/health
-gh run list --workflow cloud-task-worker.yml
+# Expected: {"status":"ok"}
+
+gh run list --workflow cloud-task-worker.yml --limit 5
+# Expected: a successful run whose summary lists task_started/task_succeeded
+# and whose cloud-task-worker-log artifact is available.
 ```
 
 Create a task from the Android app or the API. The task row must appear in
 Turso, the worker run must claim it, and the app must show progress after a
 reconnect. If dispatch is not configured, the scheduled run picks the task up
 within about five minutes (GitHub can delay scheduled runs).
+
+Check the durable row directly:
+
+```bash
+turso db shell sikoro-cloud \
+  "select id, status, progress, lease_owner from cloud_tasks order by created_at desc limit 5;"
+```
+
+A successful task has `status = 'succeeded'` and `progress = 100`. A task left
+in `running` after a crashed worker is reclaimed when its lease expires; the
+next worker run retries it up to `max_attempts`. Do not call the deployment
+healthy until `/health` is 200 and the worker summary shows a real task.
 
 ## Cost guards
 
@@ -242,7 +258,7 @@ within about five minutes (GitHub can delay scheduled runs).
 
 All commands were run on the implementation branch.
 
-1. Full backend suite: `152` pass, `2` skipped (the Turso tests skip when no
+1. Full backend suite: `158` pass, `2` skipped (the Turso tests skip when no
    local Turso server is configured), `0` fail.
 2. Turso integration test against a real local `turso dev` server:
    `tests/turso-db.test.ts` — `2` pass, `0` fail. It covers schema creation,
@@ -265,11 +281,22 @@ All commands were run on the implementation branch.
 7. GitHub Actions `Cloud Backend CI` run
    [`48901498335`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335)
    succeeded. The `turso-integration` job ran 2/2 tests against a real `turso dev`
-   server; the `test` job ran 152 pass, 2 skipped, 0 fail.
+   server; the `test` job ran 158 pass, 2 skipped, 0 fail.
 8. GitHub Actions `Android CI` run
    [`48901498338`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338)
    succeeded, including the `verify` job, the HTTPS backend integration job and
    the emulator app-launch smoke test.
+9. Phase 11 worker hardening: a fresh task `worker-proof-task` was seeded in
+   Turso and claimed by `worker-cli.ts` with the real `opencode` CLI
+   (`opencode/big-pickle`). It moved `queued → running → succeeded`, wrote
+   `worker-proof.txt` with the exact requested content, and stored the file as a
+   dirty project file. The OpenCode child environment was checked to contain no
+   GitHub, Turso, database-URL or Render secrets.
+10. Phase 11 dependency audit: the default branch SBOM (375 Maven packages)
+   exposed 17 vulnerable package versions (Netty, Guava, protobuf and
+   commons-lang3). Patched versions are forced in `android/build.gradle.kts`;
+   `scripts/audit-dependencies.mjs` now checks 34 pinned coordinates with no
+   findings. Dependabot must re-submit the graph after merge to close its alerts.
 
 Not yet verified: Render deployment, GitHub Actions worker run on GitHub,
 production APK download and signature, and physical-device installation. Those

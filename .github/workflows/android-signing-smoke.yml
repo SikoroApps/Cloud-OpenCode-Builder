@@ -1,0 +1,86 @@
+name: Android signing smoke test
+
+# Manual-only proof that the release build can be assembled, signed and verified
+# without committing a keystore. The generated key is ephemeral and TEST-ONLY:
+# this workflow never creates a GitHub Release and its APK must not be shipped.
+# Production signing remains in android-release.yml with protected secrets.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-signing-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle build cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Generate an ephemeral test-only keystore
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -noprompt \
+            -keystore "$RUNNER_TEMP/test-release.jks" \
+            -storepass "test-only-password" \
+            -keypass "test-only-password" \
+            -alias "test-only" \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=CI Test Only, OU=Cloud OpenCode, O=SikoroApps, L=Test, ST=Test, C=US"
+      - name: Assemble release APK with the test key
+        working-directory: android
+        env:
+          CLOUD_BASE_URL: https://example.invalid
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/test-release.jks" \
+            -Pandroid.injected.signing.store.type=jks \
+            -Pandroid.injected.signing.store.password="test-only-password" \
+            -Pandroid.injected.signing.key.alias="test-only" \
+            -Pandroid.injected.signing.key.password="test-only-password"
+      - name: Verify signature, package and SDK levels
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          test -n "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          PACKAGE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          test "$PACKAGE" = "com.sikorokoro44.cloudopencode"
+          "$AAPT" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label)" > apk-signing-smoke-evidence.txt
+          {
+            echo "=== TEST-ONLY EPHEMERAL SIGNATURE ==="
+            "$APKSIGNER" verify --verbose --print-certs "$APK"
+            echo "=== sha256sum ==="
+            sha256sum "$APK"
+            echo "=== size ==="
+            stat -c '%s bytes' "$APK"
+          } | tee -a apk-signing-smoke-evidence.txt
+      - name: Upload test-signed APK and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-test-signed
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/apk-signing-smoke-evidence.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: State the test-only boundary
+        run: |
+          echo "### Android signing smoke test" >> "$GITHUB_STEP_SUMMARY"
+          echo "This APK was signed with an ephemeral TEST key and is not a production release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Production signing requires the protected secrets consumed by android-release.yml." >> "$GITHUB_STEP_SUMMARY"

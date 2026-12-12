@@ -67,6 +67,9 @@ const SECRET_ENV_DENYLIST = [
   /^ANDROID_KEYSTORE/,
   /^ANDROID_KEY/,
   /^CLOUD_/,
+  /^TURSO_/,
+  /^DATABASE_URL$/,
+  /^RENDER_/,
 ];
 
 function sanitizedEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

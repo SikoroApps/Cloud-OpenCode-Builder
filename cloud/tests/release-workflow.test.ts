@@ -41,3 +41,16 @@ test("signed release workflow requires an https backend url", () => {
   assert.match(workflow, /must use https/);
   assert.match(workflow, /vars\.CLOUD_BASE_URL/);
 });
+
+test("signing smoke workflow is manual-only and never publishes a release", () => {
+  const smoke = readFileSync(new URL("../../.github/workflows/android-signing-smoke.yml", import.meta.url), "utf8");
+  assert.match(smoke, /workflow_dispatch:/);
+  assert.doesNotMatch(smoke, /push:/);
+  assert.doesNotMatch(smoke, /gh release/);
+  assert.doesNotMatch(smoke, /\$\{\{\s*secrets\./);
+  assert.match(smoke, /TEST-ONLY/);
+  assert.match(smoke, /keytool -genkeypair/);
+  assert.match(smoke, /assembleRelease/);
+  assert.match(smoke, /apksigner/);
+  assert.match(smoke, /name: app-release-test-signed/);
+});

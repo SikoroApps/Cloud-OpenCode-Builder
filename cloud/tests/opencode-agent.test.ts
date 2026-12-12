@@ -62,24 +62,46 @@ process.exit(0);
   }
 });
 
-test("opencode adapter does not forward host GitHub credentials", async () => {
+test("opencode adapter does not forward host GitHub, Turso or Render credentials", async () => {
   const stub = writeStub(`
 const fs = require("fs");
 const path = require("path");
 const args = process.argv.slice(2);
 const dir = args[args.indexOf("--dir") + 1];
-fs.writeFileSync(path.join(dir, "token.txt"), process.env.GITHUB_TOKEN || "none");
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify({
+  github: process.env.GITHUB_TOKEN || "none",
+  turso: process.env.TURSO_AUTH_TOKEN || "none",
+  database: process.env.DATABASE_URL || "none",
+  render: process.env.RENDER_API_KEY || "none",
+  cloud: process.env.CLOUD_WORKER_DISPATCH_TOKEN || "none",
+  openrouter: process.env.OPENROUTER_API_KEY || "none"
+}));
 process.exit(0);
 `);
   try {
     const agent = createOpenCodeCliAgent({
       cliPath: stub.cliPath,
       timeoutMs: 20_000,
-      env: { ...process.env, GITHUB_TOKEN: "super-secret-token", OPENROUTER_API_KEY: "provider-key" },
+      env: {
+        ...process.env,
+        GITHUB_TOKEN: "super-secret-token",
+        TURSO_AUTH_TOKEN: "turso-secret-token",
+        DATABASE_URL: "libsql://database-secret",
+        RENDER_API_KEY: "render-secret",
+        CLOUD_WORKER_DISPATCH_TOKEN: "dispatch-secret",
+        OPENROUTER_API_KEY: "provider-key",
+      },
     });
     const result = await agent.run({ instruction: "check env", files: [] });
-    const tokenFile = result.changes.find((change) => change.path === "token.txt");
-    assert.equal(tokenFile?.content, "none");
+    const envFile = result.changes.find((change) => change.path === "env.json");
+    const env = JSON.parse(String(envFile?.content));
+    assert.equal(env.github, "none");
+    assert.equal(env.turso, "none");
+    assert.equal(env.database, "none");
+    assert.equal(env.render, "none");
+    assert.equal(env.cloud, "none");
+    // The coding agent needs its provider key; host control-plane secrets are removed.
+    assert.equal(env.openrouter, "provider-key");
   } finally {
     stub.cleanup();
   }

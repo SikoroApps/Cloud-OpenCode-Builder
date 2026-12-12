@@ -22,6 +22,10 @@ jobs:
   work:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CLOUD_WORKER_MAX_TASKS: "2"
+      CLOUD_WORKER_BUDGET_MS: "900000"
+      OPENCODE_TIMEOUT_MS: "600000"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,21 +35,48 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: cloud/package-lock.json
-      - name: Install backend dependencies
-        working-directory: cloud
-        run: npm ci --omit=dev
-      - name: Install OpenCode CLI
-        run: npm install -g opencode-ai@1.19.6
-      - name: Show dispatch payload
-        run: echo "requested_task=${{ github.event.client_payload.taskId }}"
       - name: Check durable database configuration
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: |
-          if [ -z "$TURSO_DATABASE_URL" ]; then
+          set -euo pipefail
+          if [ -z "${TURSO_DATABASE_URL:-}" ]; then
             echo "::notice::TURSO_DATABASE_URL is not configured; skipping this worker run."
             echo "SKIP_WORKER=1" >> "$GITHUB_ENV"
+            exit 0
           fi
+          case "$TURSO_DATABASE_URL" in
+            *127.0.0.1*|*localhost*|*\[::1\]*)
+              echo "::error::TURSO_DATABASE_URL points at loopback; GitHub Actions cannot reach it."
+              exit 1
+              ;;
+            libsql://*|https://*) ;;
+            *)
+              echo "::error::TURSO_DATABASE_URL must use libsql:// or https://."
+              exit 1
+              ;;
+          esac
+          if [ -z "${TURSO_AUTH_TOKEN:-}" ]; then
+            echo "::error::TURSO_AUTH_TOKEN is required for a remote Turso database."
+            exit 1
+          fi
+          echo "Turso database configuration is present."
+      - name: Install backend dependencies
+        if: env.SKIP_WORKER != '1'
+        working-directory: cloud
+        run: npm ci --omit=dev
+      - name: Install OpenCode CLI
+        if: env.SKIP_WORKER != '1'
+        run: |
+          set -euo pipefail
+          npm install -g opencode-ai@1.19.6
+          opencode --version
+      - name: Show dispatch payload
+        if: github.event_name == 'repository_dispatch'
+        env:
+          REQUESTED_TASK: ${{ github.event.client_payload.taskId }}
+        run: echo "requested_task=$REQUESTED_TASK"
       - name: Run worker pass
         if: env.SKIP_WORKER != '1'
         working-directory: cloud
@@ -55,7 +86,24 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
           CODING_ENGINE: auto
-          CLOUD_WORKER_MAX_TASKS: "2"
-          CLOUD_WORKER_BUDGET_MS: "900000"
-          OPENCODE_TIMEOUT_MS: "600000"
-        run: node --experimental-strip-types --no-warnings src/worker-cli.ts
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types --no-warnings src/worker-cli.ts 2>&1 | tee "$RUNNER_TEMP/worker.log"
+      - name: Worker summary
+        if: always()
+        run: |
+          echo "### Cloud task worker" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/worker.log" ]; then
+            grep -E '"event":"(run_complete|task_started|task_succeeded|task_failed|task_retry_scheduled|lease_reclaimed)"' \
+              "$RUNNER_TEMP/worker.log" | tail -20 >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            echo "Worker did not run (missing Turso configuration or an earlier step failed)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-task-worker-log
+          path: ${{ runner.temp }}/worker.log
+          if-no-files-found: ignore
+          retention-days: 7

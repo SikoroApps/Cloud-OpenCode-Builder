@@ -128,6 +128,53 @@ test("transport rejections across the whole chain are bounded and exhaust", asyn
   assert.equal(sawSignal, true);
 });
 
+test("real provider adapters recover through OpenRouter after controlled OpenCode rate limits", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalOpenCodeKey = process.env.OPENCODE_API_KEY;
+  const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
+  const calls: string[] = [];
+  process.env.OPENCODE_API_KEY = "test-opencode-key";
+  process.env.OPENROUTER_API_KEY = "test-openrouter-key";
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith("/api/v1/models")) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.endsWith("/api/experimental/generate/text")) {
+      return new Response(JSON.stringify({ message: "free usage limit reached" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.endsWith("/api/v1/chat/completions")) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "OPENROUTER_RECOVERED" }, finish_reason: "stop" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error(`unexpected request ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const result = await runAiFallback({
+      messages: [{ role: "user", content: "Reply with exactly OPENROUTER_RECOVERED" }],
+      backoffMs: 0,
+    });
+    assert.equal(result.model, "openrouter/baidu/ernie-5.5-flash-preview:free");
+    assert.equal(result.content, "OPENROUTER_RECOVERED");
+    assert.equal(result.attempts.length, 12);
+    assert.equal(result.attempts.slice(0, 11).every((attempt) => attempt.finishReason === "error"), true);
+    assert.equal(calls.filter((url) => url.endsWith("/api/experimental/generate/text")).length, 11);
+    assert.equal(calls.filter((url) => url.endsWith("/api/v1/chat/completions")).length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalOpenCodeKey === undefined) delete process.env.OPENCODE_API_KEY;
+    else process.env.OPENCODE_API_KEY = originalOpenCodeKey;
+    if (originalOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
+  }
+});
+
 test("fallback exhausts after the configured chain length", async () => {
   let calls = 0;
   await assert.rejects(

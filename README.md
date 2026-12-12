@@ -241,7 +241,7 @@ Before this change, `/api/tasks` only wrote a database row: no worker ever execu
 - `render.yaml` provides the zero-cost Render Blueprint: `plan: free`, no disk, Turso secrets, and
   `CLOUD_WORKER_ENABLED=0`. Durable data lives in Turso Free; coding jobs run in GitHub Actions.
 
-Verified: **152 backend tests pass** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
+Verified: **158 backend tests pass, 2 skipped** (worker claim/lease/recovery/retry/cancel, OpenCode CLI
 contract with a stub binary, executor validation, task API, Turso durability/migration). The
 production image was built and run against Turso: `/health` returned 200, the worker logged
 `started`, `opencode --version` returned `1.19.6`, and the process ran as `node`. A task created
@@ -281,9 +281,13 @@ SQLite-compatible storage, GitHub Actions for coding jobs, and GitHub Releases f
 not part of the execution path. `render.yaml` now uses `plan: free` with no disk and
 `CLOUD_WORKER_ENABLED=0`; `cloud/src/worker-cli.ts` runs the same durable worker in Actions.
 
-Local evidence: 152 backend tests pass, the Turso durability test passes against a real `turso dev`
-server, and a real OpenCode run through the Actions worker CLI created `hello.txt` with the exact
-content and persisted it in Turso. `npm audit` reports 0 vulnerabilities. See
+Local evidence: 158 backend tests pass, 2 skipped, the Turso durability test passes against a real `turso dev`
+server, and a real OpenCode run through the Actions worker CLI created `worker-proof.txt` with the
+exact content and persisted it in Turso. `npm audit` reports 0 vulnerabilities. The Actions worker
+now validates remote Turso configuration, rejects loopback URLs, records a run summary and uploads
+its log. `android-signing-smoke.yml` is a manual-only proof that the release APK can be assembled,
+signed and verified with an ephemeral test key; it never publishes a release. Production signing
+still requires the protected signing secrets. See
 [`docs/FREE_TIER_ARCHITECTURE.md`](docs/FREE_TIER_ARCHITECTURE.md) for official free-tier limits,
 setup, cost guards and honest limits.
 

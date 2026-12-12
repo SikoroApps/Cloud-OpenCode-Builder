@@ -28,6 +28,9 @@
   plain-text parsing.
 - JSON request bodies are bounded (1 MiB default; a larger bound only for image upload).
 - Task descriptions are length-bounded data and are never executed as shell commands.
+- OpenCode child processes receive a sanitized environment. GitHub, Turso, `DATABASE_URL`, Render,
+  cloud control-plane and Android signing variables are removed; only the provider key needed for
+  inference is retained. A test asserts these values never reach the child process.
 - No new npm dependency was added for Phases 6–8.
 
 ## Abuse protection
@@ -52,6 +55,9 @@
   (`@tursodatabase/serverless`; `npm audit` verified 0 findings), and all pinned Gradle coordinates
   are checked against OSV by `scripts/audit-dependencies.mjs`. Dependabot alerts are enabled and
   dependency updates are proposed weekly. See `docs/MASTER_COMPLETION_TRACKER.md`.
+- An OSV audit of the default branch dependency-graph SBOM found 17 vulnerable Maven coordinates
+  (Netty, Guava, protobuf and commons-lang3). The Android buildscript now forces the patched
+  versions; the dependency graph must be re-submitted after merge so Dependabot can confirm them.
 
 ## Phase 9 production controls
 

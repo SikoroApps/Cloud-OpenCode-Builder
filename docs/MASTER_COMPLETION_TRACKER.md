@@ -370,9 +370,23 @@ quotes are in [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
 | Render Free blueprint | **IMPLEMENTED** (not deployed) | `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0`, `CLOUD_REQUIRE_DURABLE_DB=1`, Turso and dispatch secrets unset. |
 | Immediate worker dispatch | **IMPLEMENTED** (not live) | `cloud/src/dispatch.ts` sends `repository_dispatch` after task create/retry; failures are logged and the 5-minute schedule is the fallback. |
 | Turso CI integration | **VERIFIED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. Run `48901498335` passed 2/2. |
-| Full backend suite | **TESTED** | 152 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
+| Full backend suite | **TESTED** | 158 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
 | Production image + Turso | **TESTED** | The image built with `npm ci --omit=dev`, served `/health` 200 against Turso, kept a task across a container replacement, and a one-off worker container ran OpenCode to create `container.txt` with the exact content. |
-| GitHub Actions CI | **VERIFIED** | `Cloud Backend CI` run [48901498335](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335) succeeded: Turso job 2/2, backend 152 pass/2 skipped/0 fail. `Android CI` run [48901498338](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338) succeeded, including the emulator app-launch smoke test. |
+| GitHub Actions CI | **VERIFIED** | `Cloud Backend CI` run [48901498335](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335) succeeded: Turso job 2/2, backend 158 pass/2 skipped/0 fail. `Android CI` run [48901498338](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338) succeeded, including the emulator app-launch smoke test. |
 
 Not live yet: the Render service, the GitHub Actions **worker** run on GitHub, and the production APK. They need
 the Turso, Render, OAuth and signing credentials. No paid resource is created by this repository.
+
+## Phase 11 — worker hardening, dependency fixes and signing smoke (2026-12-12)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| GitHub Actions worker guard | **TESTED** | `cloud-task-worker.yml` now validates `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, rejects loopback URLs, installs and checks `opencode-ai@1.19.6`, records a run summary and uploads `cloud-task-worker-log`. `tests/worker-workflow.test.ts` and `actionlint` pass. |
+| OpenCode secret isolation | **TESTED** | `SECRET_ENV_DENYLIST` now removes `TURSO_*`, `DATABASE_URL` and `RENDER_*` in addition to GitHub/cloud/signing secrets. A stub-CLI test asserts none reach the child; only the provider inference key is retained. |
+| Real OpenCode worker proof | **VERIFIED** | `worker-proof-task` moved `queued → running → succeeded`; OpenCode created `worker-proof.txt` with the exact content; the file was persisted as a dirty project file in Turso. |
+| Controlled fallback | **TESTED** | `tests/ai.test.ts` drives the real OpenCode and OpenRouter adapters through 11 controlled `429` failures and one OpenRouter success; no live key is used. |
+| Dependency findings | **IMPLEMENTED** | An OSV audit of the default-branch SBOM found 17 vulnerable Maven coordinates. `android/build.gradle.kts` forces patched Netty, Guava, protobuf, commons-lang3 and commons-io versions; `scripts/audit-dependencies.mjs` reports 34 coordinates with 0 findings. Dependabot alerts require a graph re-submit after merge. |
+| Signed APK smoke | **IMPLEMENTED** (run pending) | `android-signing-smoke.yml` is manual-only, generates an ephemeral TEST keystore, assembles and verifies the release APK, and uploads `app-release-test-signed`. It never creates a GitHub Release. Production signing remains **BLOCKED** on the four protected signing secrets. |
+| Live GitHub OAuth | **BLOCKED** | Code and tests exist (state expiry, single use, scope check, AES-256-GCM storage, revocation). No `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` or OAuth App is available here. |
+| Live Render deployment | **BLOCKED** | `render.yaml` is ready. No `RENDER_API_KEY`, Render account or Turso database is available; no paid resource was created. |
+| Physical-device APK test | **BLOCKED** | No compatible Android device is attached. CI emulator smoke passes, but that is not a physical-device test. |
