@@ -36,3 +36,38 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
     id("org.jetbrains.kotlin.jvm") version "2.4.21" apply false
 }
+
+tasks.register("verifyForcedDependencies") {
+    description = "Fails when the buildscript classpath resolves a known-vulnerable version."
+    doLast {
+        val expected = mapOf(
+            "io.netty:netty-common" to "4.1.137.Final",
+            "io.netty:netty-buffer" to "4.1.137.Final",
+            "io.netty:netty-resolver" to "4.1.137.Final",
+            "io.netty:netty-transport" to "4.1.137.Final",
+            "io.netty:netty-codec" to "4.1.137.Final",
+            "io.netty:netty-handler" to "4.1.137.Final",
+            "io.netty:netty-codec-http" to "4.1.137.Final",
+            "io.netty:netty-codec-http2" to "4.1.137.Final",
+            "io.netty:netty-handler-proxy" to "4.1.137.Final",
+            "com.google.guava:guava" to "33.7.2-jre",
+            "org.apache.commons:commons-lang3" to "3.18.0",
+            "com.google.protobuf:protobuf-java" to "3.25.5",
+            "com.google.protobuf:protobuf-kotlin" to "3.25.5",
+            "com.google.protobuf:protobuf-java-util" to "3.25.5",
+        )
+        val problems = mutableListOf<String>()
+        buildscript.configurations.getByName("classpath").resolvedConfiguration.resolvedArtifacts.forEach { artifact ->
+            val id = artifact.moduleVersion.id
+            val coordinate = "${id.group}:${id.name}"
+            val required = expected[coordinate]
+            if (required != null && id.version != required) {
+                problems.add("$coordinate resolved to ${id.version}, expected $required")
+            }
+        }
+        if (problems.isNotEmpty()) {
+            throw GradleException("Vulnerable buildscript dependencies: ${problems.joinToString("; ")}")
+        }
+        println("Forced buildscript dependencies verified.")
+    }
+}

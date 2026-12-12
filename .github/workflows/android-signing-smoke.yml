@@ -44,6 +44,9 @@ jobs:
             -alias "test-only" \
             -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=CI Test Only, OU=Cloud OpenCode, O=SikoroApps, L=Test, ST=Test, C=US"
+      - name: Verify forced build dependencies
+        working-directory: android
+        run: ./gradlew verifyForcedDependencies --no-daemon
       - name: Assemble release APK with the test key
         working-directory: android
         env:

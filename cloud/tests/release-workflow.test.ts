@@ -42,6 +42,16 @@ test("signed release workflow requires an https backend url", () => {
   assert.match(workflow, /vars\.CLOUD_BASE_URL/);
 });
 
+test("Android CI verifies resolved buildscript dependency versions", () => {
+  const ci = readFileSync(new URL("../../.github/workflows/android-ci.yml", import.meta.url), "utf8");
+  const build = readFileSync(new URL("../../android/build.gradle.kts", import.meta.url), "utf8");
+  assert.match(ci, /verifyForcedDependencies/);
+  assert.match(build, /tasks\.register\("verifyForcedDependencies"\)/);
+  assert.match(build, /4\.1\.137\.Final/);
+  assert.match(build, /33\.7\.2-jre/);
+  assert.match(build, /3\.18\.0/);
+});
+
 test("signing smoke workflow is test-only and never publishes a release", () => {
   const smoke = readFileSync(new URL("../../.github/workflows/android-signing-smoke.yml", import.meta.url), "utf8");
   assert.match(smoke, /workflow_dispatch:/);

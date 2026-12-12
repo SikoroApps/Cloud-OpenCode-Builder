@@ -49,6 +49,9 @@ jobs:
       - name: Validate Gradle project
         working-directory: android
         run: ./gradlew projects --no-daemon
+      - name: Verify forced build dependencies
+        working-directory: android
+        run: ./gradlew verifyForcedDependencies --no-daemon
       - name: Run unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --no-daemon
