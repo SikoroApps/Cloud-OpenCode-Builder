@@ -22,6 +22,8 @@ export interface DevelopmentTaskExecutorDeps {
   aiFilePlanner: AiFilePlanner;
   codingAgent?: CodingAgent;
   codingEngine?: CodingEngineMode;
+  /** Injectable for tests; production uses the real provider fallback. */
+  aiRunner?: typeof runAiFallback;
 }
 
 function summarize(error: unknown): string {
@@ -33,10 +35,12 @@ function summarize(error: unknown): string {
  * Executes a persistent development task. A task bound to a project runs the
  * coding engine (OpenCode CLI when available, otherwise the AI file planner),
  * validates every proposed file and persists the results as dirty project
- * files. A task with no project is answered by the AI model chain.
+ * files. A task with no project is answered by the AI model chain, falling
+ * back to the coding agent when AI providers are unavailable.
  */
 export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps): TaskExecutor {
   const mode: CodingEngineMode = deps.codingEngine ?? "auto";
+  const aiRunner = deps.aiRunner ?? runAiFallback;
 
   return {
     async execute(task: any, context: TaskExecutionContext): Promise<TaskExecutionResult> {
@@ -45,22 +49,38 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
 
       if (!task.projectId) {
         context.updateProgress(25);
-        const answer = await runAiFallback({
-          messages: [
-            { role: "system", content: "You are a senior Android engineer. Answer the user's request concisely and concretely." },
-            { role: "user", content: instruction },
-          ],
-          signal: context.signal,
-        });
-        context.updateProgress(100);
-        return {
-          result: JSON.stringify({
-            engine: "ai",
-            model: answer.model,
-            content: answer.content,
-            changedFiles: [],
-          }),
-        };
+        try {
+          const answer = await aiRunner({
+            messages: [
+              { role: "system", content: "You are a senior Android engineer. Answer the user's request concisely and concretely." },
+              { role: "user", content: instruction },
+            ],
+            signal: context.signal,
+          });
+          context.updateProgress(100);
+          return {
+            result: JSON.stringify({
+              engine: "ai",
+              model: answer.model,
+              content: answer.content,
+              changedFiles: [],
+            }),
+          };
+        } catch (error) {
+          if (mode === "ai" || !deps.codingAgent || !(await deps.codingAgent.available())) throw error;
+          const outcome = await deps.codingAgent.run({ instruction, files: [], signal: context.signal });
+          context.updateProgress(100);
+          return {
+            result: JSON.stringify({
+              engine: outcome.engine,
+              model: outcome.model,
+              content: "",
+              changedFiles: outcome.changes.map((change) => change.path),
+              eventCount: outcome.eventCount,
+              summary: `${outcome.engine} completed the task (${outcome.eventCount} event(s))`,
+            }),
+          };
+        }
       }
 
       const project = findProjectById(String(task.userId), String(task.projectId));

@@ -175,6 +175,41 @@ test("opencode mode fails when the CLI is unavailable instead of using the plann
   }
 });
 
+test("a task without a project falls back to the coding agent when AI is exhausted", async () => {
+  const db = useTempDatabase();
+  try {
+    const agent: CodingAgent = {
+      name: "fake-opencode",
+      async available() {
+        return true;
+      },
+      async run({ instruction, files }) {
+        assert.equal(instruction, "Explain Compose state");
+        assert.deepEqual(files, []);
+        return { engine: "opencode-cli", model: "opencode/big-pickle", eventCount: 4, changes: [] };
+      },
+    };
+    const executor = createDevelopmentTaskExecutor({
+      aiFilePlanner: async () => ({ model: "unused", operations: [] }),
+      codingAgent: agent,
+      aiRunner: async () => { throw new Error("ai_fallback_exhausted"); },
+    });
+    const { progress, context: ctx } = context();
+    const outcome = await executor.execute(
+      { id: "task-5", userId: "user-1", projectId: null, description: "Explain Compose state" },
+      ctx,
+    );
+    const parsed = JSON.parse(outcome.result);
+    assert.equal(parsed.engine, "opencode-cli");
+    assert.equal(parsed.model, "opencode/big-pickle");
+    assert.equal(parsed.eventCount, 4);
+    assert.deepEqual(parsed.changedFiles, []);
+    assert.deepEqual(progress, [25, 100]);
+  } finally {
+    db.cleanup();
+  }
+});
+
 test("a task without a project is answered by the AI model chain", async () => {
   const db = useTempDatabase();
   const previous = process.env.CLOUD_AI_STUB;
