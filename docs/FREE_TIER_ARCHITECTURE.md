@@ -300,12 +300,12 @@ All commands were run on the implementation branch.
    `scripts/audit-dependencies.mjs` checks 34 pinned coordinates with no
    findings. Dependabot must re-submit the graph after merge to close its alerts.
 11. Phase 11 test-only signing smoke: run
-   [`48910462502`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910462502)
+   [`48913957747`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48913957747)
    assembled the release APK with an ephemeral test key and verified APK
    Signature Scheme v2 with `apksigner`. Package
    `com.sikorokoro44.cloudopencode`, versionCode 1, versionName 0.1.0,
    minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256
-   `e77aaa177e1be8f4456713ac99d8b24bf52965de9c04a22230138676cdf4c1fa`.
+   `13c5b3f53f5c52979c86a279bea56f4d38611d3e9f34063480d6dfb405aedff5`.
    The artifact is `app-release-test-signed`. It is **not** a production
    release: the key is ephemeral, and production signing still needs the four
    protected signing secrets.
@@ -319,6 +319,11 @@ All commands were run on the implementation branch.
    passed.
 13. The production-shaped `cloud-opencode:phase11` image built locally and its
    `/health` endpoint returned `{"status":"ok"}` with the worker disabled.
+14. The signing smoke run also installed the test-signed release APK on an API
+   35 x86_64 emulator (`Success`), launched
+   `com.sikorokoro44.cloudopencode/.MainActivity` (`Status: ok`) and confirmed
+   it as `topResumedActivity`. This is emulator evidence, not a physical-device
+   test.
 
 Not yet verified: Render deployment, GitHub Actions worker run on GitHub,
 production APK download and signature, and physical-device installation. Those

@@ -300,11 +300,13 @@ need the account credentials listed in that document. No paid resource is create
   installed OpenCode CLI, writes a run summary and uploads its log. The OpenCode child environment
   excludes GitHub, Turso, `DATABASE_URL`, Render, cloud and signing secrets.
 - The test-only signing smoke run
-  [`48910462502`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910462502)
+  [`48913957747`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48913957747)
   assembled the release APK, passed `verifyForcedDependencies`, and verified APK Signature Scheme v2.
   It used an ephemeral key: package `com.sikorokoro44.cloudopencode`, versionCode 1, versionName
   0.1.0, minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256
-  `e77aaa177e1be8f4456713ac99d8b24bf52965de9c04a22230138676cdf4c1fa`. This is **not** a production
+  `13c5b3f53f5c52979c86a279bea56f4d38611d3e9f34063480d6dfb405aedff5`. The same run installed the
+  APK on an API 35 x86_64 emulator and launched `MainActivity` (`Status: ok`,
+  `topResumedActivity=com.sikorokoro44.cloudopencode/.MainActivity`). This is **not** a production
   release; production signing remains blocked on the four protected signing secrets.
 - On commit `4745d98`, `Cloud Backend CI` (including the real Turso integration job), `Android CI`
   (including `verifyForcedDependencies`, the HTTPS backend integration test and the emulator
