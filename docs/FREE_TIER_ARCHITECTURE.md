@@ -293,10 +293,30 @@ All commands were run on the implementation branch.
    dirty project file. The OpenCode child environment was checked to contain no
    GitHub, Turso, database-URL or Render secrets.
 10. Phase 11 dependency audit: the default branch SBOM (375 Maven packages)
-   exposed 17 vulnerable package versions (Netty, Guava, protobuf and
-   commons-lang3). Patched versions are forced in `android/build.gradle.kts`;
-   `scripts/audit-dependencies.mjs` now checks 34 pinned coordinates with no
+   exposed 17 vulnerable package versions across 45 advisories (Netty, Guava,
+   protobuf and commons-lang3). Patched versions are forced in
+   `android/build.gradle.kts`; the `verifyForcedDependencies` Gradle task passed
+   in CI, proving the resolved buildscript classpath uses them.
+   `scripts/audit-dependencies.mjs` checks 34 pinned coordinates with no
    findings. Dependabot must re-submit the graph after merge to close its alerts.
+11. Phase 11 test-only signing smoke: run
+   [`48910462502`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910462502)
+   assembled the release APK with an ephemeral test key and verified APK
+   Signature Scheme v2 with `apksigner`. Package
+   `com.sikorokoro44.cloudopencode`, versionCode 1, versionName 0.1.0,
+   minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256
+   `e77aaa177e1be8f4456713ac99d8b24bf52965de9c04a22230138676cdf4c1fa`.
+   The artifact is `app-release-test-signed`. It is **not** a production
+   release: the key is ephemeral, and production signing still needs the four
+   protected signing secrets.
+12. Phase 11 CI: `Cloud Backend CI` run
+   [`48910455499`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455499)
+   passed `turso-integration` and `test`; `Android CI` run
+   [`48910455478`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455478)
+   passed `verify` (including `verifyForcedDependencies`), the HTTPS backend
+   integration test and the emulator smoke test; `Dependency audit` run
+   [`48910455559`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455559)
+   passed.
 
 Not yet verified: Render deployment, GitHub Actions worker run on GitHub,
 production APK download and signature, and physical-device installation. Those

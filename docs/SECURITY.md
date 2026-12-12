@@ -47,7 +47,7 @@
 - Five tests cover window resets, key bounds, proxy handling, policy selection and real HTTP
   429 headers; the OAuth callback is rate-limited separately from OAuth start. The full backend
   suite passed **118/118** on final Phase 9 checkpoint `5a0def3` (previously 96/96 after artifact
-  hardening).
+  hardening). The Phase 11 suite passes **158 tests, 2 skipped, 0 failed**.
 
 ## Dependency audit
 

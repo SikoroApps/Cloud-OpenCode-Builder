@@ -294,6 +294,22 @@ setup, cost guards and honest limits.
 Not live yet: the Render service, the GitHub Actions worker run on GitHub, and the production APK
 need the account credentials listed in that document. No paid resource is created.
 
+### Phase 11 hardening (2026-12-12)
+
+- The Actions worker validates remote Turso configuration, rejects loopback URLs, checks the
+  installed OpenCode CLI, writes a run summary and uploads its log. The OpenCode child environment
+  excludes GitHub, Turso, `DATABASE_URL`, Render, cloud and signing secrets.
+- The test-only signing smoke run
+  [`48910462502`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910462502)
+  assembled the release APK, passed `verifyForcedDependencies`, and verified APK Signature Scheme v2.
+  It used an ephemeral key: package `com.sikorokoro44.cloudopencode`, versionCode 1, versionName
+  0.1.0, minSdk 26, targetSdk 35, 1,567,651 bytes, SHA-256
+  `e77aaa177e1be8f4456713ac99d8b24bf52965de9c04a22230138676cdf4c1fa`. This is **not** a production
+  release; production signing remains blocked on the four protected signing secrets.
+- On commit `4745d98`, `Cloud Backend CI` (including the real Turso integration job), `Android CI`
+  (including `verifyForcedDependencies`, the HTTPS backend integration test and the emulator
+  app-launch test) and the OSV dependency audit all passed.
+
 ### Before downloading for production use
 
 Do not distribute the current APK as a production release yet. The debug APK is test-only, and the
