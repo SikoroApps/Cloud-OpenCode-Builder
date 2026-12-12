@@ -7,6 +7,10 @@
 #
 # Render Free has an ephemeral filesystem and does not support persistent disks.
 # Do not add a disk or change `plan` here without accepting a paid service.
+#
+# Render supplies RENDER_EXTERNAL_URL. The backend uses it when CLOUD_BASE_URL
+# is absent and derives the GitHub OAuth callback from it, so a default
+# onrender.com service does not need either value. See docs/RENDER_DEPLOYMENT.md.
 services:
   - type: web
     name: cloud-opencode-backend
@@ -35,19 +39,26 @@ services:
       - key: CLOUD_WORKER_REPO
         value: SikoroApps/Cloud-OpenCode-Builder
       # Set these in the Render dashboard; they are never committed.
+      # Turso is the durable store. Use the database's libsql:// URL and token.
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN
         sync: false
-      - key: CLOUD_BASE_URL
-        sync: false
+      # Render generates a base64-encoded 256-bit value, which is exactly the
+      # 32-byte AES-256-GCM key the backend expects. It is stored by Render and
+      # never written to the repository.
+      - key: GITHUB_TOKEN_ENCRYPTION_KEY
+        generateValue: true
+      # Optional overrides. The backend derives both values from
+      # RENDER_EXTERNAL_URL, so a default onrender.com service needs neither.
+      # Set them only for a custom domain; the hosts must match exactly.
+      # - key: CLOUD_BASE_URL
+      #   sync: false
+      # - key: GITHUB_OAUTH_REDIRECT_URI
+      #   sync: false
       - key: GITHUB_CLIENT_ID
         sync: false
       - key: GITHUB_CLIENT_SECRET
-        sync: false
-      - key: GITHUB_OAUTH_REDIRECT_URI
-        sync: false
-      - key: GITHUB_TOKEN_ENCRYPTION_KEY
         sync: false
       - key: GITHUB_APP_CALLBACK_URL
         value: cloudopencode://github/callback

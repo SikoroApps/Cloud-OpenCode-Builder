@@ -22,7 +22,8 @@ The supported zero-cost shape is Render Free (HTTPS API) + Turso Free (durable d
 Actions (coding jobs). `render.yaml` already uses `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0` and
 `CLOUD_REQUIRE_DURABLE_DB=1`. Do not attach a disk to a Free service: persistent disks are a paid
 Render feature. Setup, limits and cost guards are in
-[`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
+[`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md); the exact Render runbook, variables and
+troubleshooting are in [`RENDER_DEPLOYMENT.md`](RENDER_DEPLOYMENT.md).
 
 ## Build and run
 
@@ -87,13 +88,14 @@ A host, DNS domain and configured secrets are still required, and no credential 
 | --- | --- |
 | `PORT`, `HOST` | Bind address; defaults are `8080` and `0.0.0.0`. |
 | `CLOUD_DB_PATH` | SQLite path for local or paid-volume deployments; ignored when Turso is configured. |
-| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database URL and token; enables durable storage without a disk. |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database URL and token; enables durable storage without a disk. A remote URL needs both. |
 | `CLOUD_REQUIRE_DURABLE_DB` | Set to `1` in production to refuse startup when Turso is missing. |
 | `CLOUD_WORKER_ENABLED` | `1` runs the in-process worker (paid/VM hosts); `0` leaves jobs to GitHub Actions. |
 | `CLOUD_WORKER_REPO`, `CLOUD_WORKER_DISPATCH_TOKEN` | Optional immediate `repository_dispatch` trigger for the Actions worker. |
-| `CLOUD_BASE_URL` | Public HTTPS base URL used for browser download links and OAuth. |
+| `CLOUD_BASE_URL` | Public HTTPS base URL used for browser download links and OAuth. On Render it defaults to `RENDER_EXTERNAL_URL`; set it only for a custom domain. |
+| `RENDER_EXTERNAL_URL` | Render supplies this automatically; the backend uses it when `CLOUD_BASE_URL` is absent. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | OAuth App credentials. |
-| `GITHUB_OAUTH_REDIRECT_URI` | HTTPS callback URL for the deployed backend. |
+| `GITHUB_OAUTH_REDIRECT_URI` | HTTPS callback URL. On Render it defaults to `<base>/api/github/oauth/callback`; set it only to override that value. |
 | `GITHUB_TOKEN_ENCRYPTION_KEY` | Base64 of 32 random bytes for AES-256-GCM token storage. |
 | `GITHUB_APP_CALLBACK_URL` | Mobile deep link used after OAuth redirects. |
 | `OPENCODE_API_KEY`, `OPENROUTER_API_KEY` | At least one is required for live AI file planning. |
@@ -122,14 +124,20 @@ its scheme and HTTP status. It never prints the URL, credentials, tokens or keys
 When the container runs with `NODE_ENV=production` (the Dockerfile default),
 `cloud/src/config-validation.ts` refuses to start the backend if any of these are unsafe:
 
-- `CLOUD_BASE_URL` is not HTTPS.
-- Rate limiting is disabled or proxy trust is not enabled behind Caddy.
+- `CLOUD_BASE_URL` is not HTTPS. On Render it is derived from `RENDER_EXTERNAL_URL` when absent.
+- Rate limiting is disabled or proxy trust is not enabled behind the HTTPS reverse proxy.
+- `CLOUD_REQUIRE_DURABLE_DB=1` and `TURSO_DATABASE_URL` is missing.
+- `TURSO_DATABASE_URL` is a loopback host in production, or a remote URL has no `TURSO_AUTH_TOKEN`.
 - GitHub OAuth is partially configured or incomplete.
 - `GITHUB_OAUTH_REDIRECT_URI` does not use `https`, has a path other than
   `/api/github/oauth/callback`, or has a host different from `CLOUD_BASE_URL`.
 - `GITHUB_APP_CALLBACK_URL` does not use the `cloudopencode:` scheme.
 
 The thrown message contains only a stable error code, never a URL, token, key or secret value.
+After validation, the server opens the configured database and applies the idempotent schema before
+it starts listening. A bad Turso URL, token or unreachable database therefore fails the deploy with
+`database_initialization_failed` instead of serving a healthy `/health` while every request fails.
+The driver error is intentionally not logged because it can contain connection details.
 
 ### Release readiness gate
 

@@ -1,6 +1,5 @@
-import type { CloudConfig } from "./config.ts";
+import { GITHUB_OAUTH_CALLBACK_PATH, type CloudConfig } from "./config.ts";
 
-export const GITHUB_OAUTH_CALLBACK_PATH = "/api/github/oauth/callback";
 const MOBILE_CALLBACK_PROTOCOL = "cloudopencode:";
 
 /**
@@ -15,8 +14,14 @@ export function validateCloudConfig(
     if (!config.baseUrl.startsWith("https://")) return "CLOUD_BASE_URL must use https in production";
     if (!config.rateLimitEnabled) return "RATE_LIMIT_ENABLED must be 1 in production";
     if (!config.trustProxy) return "TRUST_PROXY must be 1 behind the HTTPS reverse proxy";
-    if (process.env.CLOUD_REQUIRE_DURABLE_DB === "1" && config.database.backend !== "turso") {
+    if (process.env.CLOUD_REQUIRE_DURABLE_DB === "1" && config.database?.backend !== "turso") {
       return "TURSO_DATABASE_URL is required when CLOUD_REQUIRE_DURABLE_DB=1";
+    }
+    if (config.database?.backend === "turso" && config.database.tursoLoopback) {
+      return "TURSO_DATABASE_URL must not use a loopback host in production";
+    }
+    if (config.database?.backend === "turso" && !config.database.tursoAuthTokenSet) {
+      return "TURSO_AUTH_TOKEN is not set";
     }
   }
 

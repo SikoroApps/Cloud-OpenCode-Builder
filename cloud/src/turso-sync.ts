@@ -48,8 +48,8 @@ function start(): void {
     workerData: {
       port: port2,
       signal,
-      url: process.env.TURSO_DATABASE_URL,
-      authToken: process.env.TURSO_AUTH_TOKEN || undefined,
+      url: (process.env.TURSO_DATABASE_URL || "").trim(),
+      authToken: (process.env.TURSO_AUTH_TOKEN || "").trim() || undefined,
     },
     transferList: [port2],
   });
