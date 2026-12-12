@@ -130,13 +130,18 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            set -euo pipefail
-            APK="$(find smoke -name 'app-release.apk' | head -n 1)"
-            test -n "$APK"
+            set -eu
+            APK="$(find "$GITHUB_WORKSPACE" -type f -name 'app-release.apk' | head -n 1)"
+            if [ -z "$APK" ]; then
+              echo "APK not found. Workspace files:"
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f | head -n 50
+              exit 1
+            fi
+            echo "Installing $APK"
             adb install -r "$APK"
             OUTPUT="$(adb shell am start -W -n com.sikorokoro44.cloudopencode/.MainActivity)"
             echo "$OUTPUT"
-            grep -q "Status: ok" <<< "$OUTPUT"
+            echo "$OUTPUT" | grep -q "Status: ok"
             sleep 10
             adb shell pidof com.sikorokoro44.cloudopencode
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 2
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 2 || true
