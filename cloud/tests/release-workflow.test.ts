@@ -57,6 +57,10 @@ test("signing smoke workflow is test-only and never publishes a release", () => 
   assert.match(smoke, /workflow_dispatch:/);
   assert.match(smoke, /push:\n\s+tags:\n\s+- 'signing-smoke-\*'/);
   assert.doesNotMatch(smoke, /branches:/);
+  assert.match(smoke, /install-smoke:/);
+  assert.match(smoke, /download-artifact@v7/);
+  assert.match(smoke, /adb install -r/);
+  assert.match(smoke, /com\.sikorokoro44\.cloudopencode\/\.MainActivity/);
   assert.doesNotMatch(smoke, /gh release/);
   assert.doesNotMatch(smoke, /\$\{\{\s*secrets\./);
   assert.match(smoke, /TEST-ONLY/);
