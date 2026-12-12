@@ -185,3 +185,20 @@ test("production rejects a loopback Turso URL", () => {
     },
   );
 });
+
+test("OpenCode Zen alias and explicit server URL are recorded", () => {
+  withEnv(
+    {
+      TURSO_DATABASE_URL: undefined,
+      TURSO_AUTH_TOKEN: undefined,
+      OPENCODE_API_KEY: undefined,
+      OPENCODE_ZEN_API_KEY: "opencode-zen-marker",
+      OPENCODE_BASE_URL: "https://opencode.example.invalid",
+    },
+    () => {
+      const config = loadConfig();
+      assert.equal(config.openCodeApiKey, "opencode-zen-marker");
+      assert.equal(config.openCodeBaseUrlSet, true);
+    },
+  );
+});

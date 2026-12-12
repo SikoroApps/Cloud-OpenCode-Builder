@@ -15,9 +15,13 @@ function run(nodeScript: URL, args: string[] = [], env: Record<string, string> =
   });
 }
 
-test("the eleven OpenCode models remain first in the Phase 9 fallback chain", () => {
+test("OpenRouter free models are primary and all eleven OpenCode models remain in the chain", () => {
   assert.equal(FALLBACK_CHAIN.filter((candidate) => candidate.kind === "opencode").length, 11);
-  assert.deepEqual(FALLBACK_CHAIN.slice(0, 11).map((candidate) => candidate.id), [
+  assert.deepEqual(FALLBACK_CHAIN.slice(0, 2).map((candidate) => candidate.id), [
+    "openrouter/google/gemma-4-26b-a4b-it:free",
+    "openrouter/nvidia/nemotron-3.5-super-vl:free",
+  ]);
+  assert.deepEqual(FALLBACK_CHAIN.slice(2).map((candidate) => candidate.id), [
     "opencode/big-pickle",
     "opencode/beam-free",
     "opencode/deepseek-v4.1-flash-free",
@@ -30,7 +34,6 @@ test("the eleven OpenCode models remain first in the Phase 9 fallback chain", ()
     "opencode/nemotron-3.5-super-vl-free",
     "opencode/tidepool-alpha-free",
   ]);
-  assert.equal(FALLBACK_CHAIN.slice(11).every((candidate) => candidate.kind === "openrouter"), true);
 });
 
 test("encryption key generator emits one 32-byte base64 key and a storage warning", () => {
@@ -56,6 +59,34 @@ test("AI verifier reports BLOCKED with the exact chain when no provider keys exi
   assert.deepEqual(report.chain, FALLBACK_CHAIN.map((candidate) => candidate.id));
   assert.equal(result.stdout.includes("STUB:"), false);
   assert.equal(result.stdout.includes("api-key"), false);
+});
+
+test("OPENCODE_MODELS overrides the OpenCode fallback catalog", () => {
+  const result = run(script("../scripts/verify-ai.mjs"), [], {
+    OPENCODE_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    OPENCODE_MODELS: "alpha-free,beta-free",
+    CLOUD_AI_STUB: "1",
+  });
+  assert.equal(result.status, 0);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, "BLOCKED");
+  assert.deepEqual(report.chain.slice(2), ["opencode/alpha-free", "opencode/beta-free"]);
+});
+
+test("AI verifier reports the missing OpenCode server instead of claiming readiness", () => {
+  const result = run(script("../scripts/verify-ai.mjs"), [], {
+    OPENCODE_API_KEY: "opencode-marker",
+    OPENROUTER_API_KEY: "",
+    OPENCODE_BASE_URL: "",
+    CLOUD_AI_STUB: "1",
+  });
+  assert.equal(result.status, 0);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, "BLOCKED");
+  assert.equal(report.verified, false);
+  assert.deepEqual(report.blockers, ["OPENCODE_BASE_URL is not set; OpenCode HTTP fallback is unavailable"]);
+  assert.equal(result.stdout.includes("opencode-marker"), false);
 });
 
 test("AI verifier --require-live exits non-zero when providers are unavailable", () => {
@@ -98,6 +129,22 @@ test("release readiness script reports blockers without printing values", () => 
   assert.equal(report.status, "BLOCKED");
   assert.equal(report.blockers.includes("target_repository_is_not_set_or_invalid"), true);
   assert.equal(result.stdout.includes("provider-value-marker"), false);
+});
+
+test("release readiness does not count an OpenCode key without a server", () => {
+  const result = run(script("../scripts/check-release-readiness.mjs"), [], {
+    APP_REPO: "",
+    GH_TOKEN: "",
+    CLOUD_BASE_URL: "",
+    OPENCODE_API_KEY: "opencode-marker",
+    OPENCODE_BASE_URL: "",
+    OPENROUTER_API_KEY: "",
+  });
+  assert.equal(result.status, 0);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, "BLOCKED");
+  assert.equal(report.blockers.includes("no AI provider key is configured for live release verification"), true);
+  assert.equal(result.stdout.includes("opencode-marker"), false);
 });
 
 test("release readiness workflow is manual and injects credentials by reference", () => {

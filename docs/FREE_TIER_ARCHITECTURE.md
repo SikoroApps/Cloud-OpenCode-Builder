@@ -39,8 +39,8 @@ database over HTTPS, then run coding jobs outside the sleeping web service.
 | Coding jobs | GitHub Actions | Free for public repos | Runs OpenCode without the phone or Render |
 | Job trigger | `repository_dispatch` plus a 5-minute schedule | Free | Immediate start when configured; schedule is the fallback |
 | APK artifacts | GitHub Releases | Free | No bandwidth limit, no 90-day artifact expiry |
-| Coding engine | OpenCode CLI with `opencode/big-pickle` | Free model | No provider key required |
-| AI fallback | OpenRouter free models | Free | Used only by the AI planner fallback |
+| Coding engine | OpenCode CLI with configurable `OPENCODE_MODEL` | Free model | Free model runs without a key; OpenCode Zen key optional; an OpenRouter model can be selected |
+| AI provider | OpenRouter free models | Free | Primary planner and text fallback |
 
 ```mermaid
 flowchart LR
@@ -48,8 +48,9 @@ flowchart LR
   B -->|SQL over HTTPS| C[(Turso Free)]
   B -->|optional repository_dispatch| D[GitHub Actions worker]
   D -->|claim / lease / progress| C
-  D -->|OpenCode CLI| E[OpenCode free model]
-  D -->|optional fallback| F[OpenRouter free models]
+  D -->|OpenCode CLI| E[OpenCode coding engine]
+  D -->|primary AI planner| F[OpenRouter free models]
+  D -->|optional OpenCode HTTP fallback| J[OpenCode Zen/server]
   B -->|commit and push| G[User GitHub repository]
   G -->|Android build workflow| H[Signed APK]
   H -->|release asset| I[Download link]
@@ -123,8 +124,9 @@ printed in the workflow summary.
 This is an account-wide daily cap, not a per-model cap. The fallback chain
 handles per-model failures and rate limits, but it cannot create more than the
 account's daily free allowance. The platform must never claim unlimited free
-inference. The default coding path uses the OpenCode free model, so the
-OpenRouter cap only applies when the AI planner fallback is used.
+inference. OpenRouter is the primary AI planner, so its daily cap applies to planner requests and to
+any coding-CLI model explicitly set to `openrouter/*`. The default OpenCode CLI model does not consume
+the OpenRouter allowance unless `OPENCODE_MODEL` is changed.
 
 ## What changed in the code
 
@@ -171,7 +173,10 @@ In the repository: **Settings → Secrets and variables → Actions**.
 |---|---|---|
 | `TURSO_DATABASE_URL` | Yes | Worker database URL |
 | `TURSO_AUTH_TOKEN` | Yes | Worker database token |
-| `OPENROUTER_API_KEY` | No | AI planner fallback only |
+| `OPENROUTER_API_KEY` | No | Primary AI planner and text fallback |
+| `OPENCODE_API_KEY` | No | Optional OpenCode Zen account key; alias `OPENCODE_ZEN_API_KEY`; free CLI models need no key |
+| `OPENCODE_MODEL` (variable) | No | Optional coding-CLI model override |
+| `OPENCODE_MODELS` (variable) | No | Optional OpenCode HTTP fallback catalog |
 | `CLOUD_WORKER_DISPATCH_TOKEN` | No | Sent by Render, not used by Actions |
 
 `CLOUD_WORKER_DISPATCH_TOKEN` is a personal access token for the builder
@@ -187,7 +192,8 @@ Create a Render Blueprint from `render.yaml`. Set:
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
 - `GITHUB_TOKEN_ENCRYPTION_KEY` — the Blueprint asks Render to generate a
   base64-encoded 256-bit value; alternatively run `npm run generate:key` in `cloud/`
-- `OPENROUTER_API_KEY` — optional
+- `OPENROUTER_API_KEY` — recommended primary AI provider
+- `OPENCODE_API_KEY` — optional OpenCode Zen account key; free CLI models need no key
 - `CLOUD_WORKER_DISPATCH_TOKEN` — optional
 
 `CLOUD_BASE_URL` and `GITHUB_OAUTH_REDIRECT_URI` are **not required** for a normal
@@ -236,7 +242,7 @@ healthy until `/health` is 200 and the worker summary shows a real task.
 - `CLOUD_REQUIRE_DURABLE_DB=1` prevents an ephemeral SQLite production deploy.
 - Worker limits: 2 tasks per run, 15-minute budget, 30-minute job timeout,
   one concurrent worker.
-- No paid model IDs are configured. OpenRouter free models are the fallback.
+- No paid model IDs are configured. OpenRouter free models are primary; OpenCode Zen free models follow.
 - Keep the repository public, or set the GitHub Actions spending limit to $0.
 - Do not add a payment method to Render, Turso, or OpenRouter if the requirement
   is a hard zero-cost guarantee.

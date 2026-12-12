@@ -40,6 +40,9 @@ jobs:
       - name: Verify live model fallback
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
+          OPENCODE_BASE_URL: ${{ secrets.OPENCODE_BASE_URL }}
+          OPENCODE_MODELS: ${{ vars.OPENCODE_MODELS }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CLOUD_BASE_URL: ${{ vars.CLOUD_BASE_URL || 'https://cloud-opencode.invalid' }}
           REQUIRE_LIVE: ${{ inputs.require_live && '1' || '0' }}

@@ -22,6 +22,7 @@ test("readiness output contains only presence checks and blocker codes", () => {
     baseUrl: "https://backend.example.invalid",
     openRouterApiKeySet: true,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   const serialized = JSON.stringify(readiness);
   assert.equal(serialized.includes("client-id-marker"), false);
@@ -41,6 +42,7 @@ test("readiness rejects an OAuth callback host that differs from the backend hos
     baseUrl: "https://backend.example.invalid",
     openRouterApiKeySet: true,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   assert.equal(readiness.githubOAuth.redirectUriMatchesBaseUrl, false);
   assert.equal(readiness.readyForLiveOAuth, false);
@@ -56,6 +58,7 @@ test("readiness rejects an incorrect OAuth callback path", () => {
     baseUrl: "https://backend.example.invalid",
     openRouterApiKeySet: true,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   assert.equal(readiness.githubOAuth.redirectUriPathValid, false);
   assert.equal(readiness.readyForLiveOAuth, false);
@@ -71,6 +74,7 @@ test("readiness rejects a non-mobile OAuth app callback scheme", () => {
     baseUrl: "https://backend.example.invalid",
     openRouterApiKeySet: true,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   assert.equal(readiness.githubOAuth.appCallbackSchemeValid, false);
   assert.equal(readiness.readyForLiveOAuth, false);
@@ -88,6 +92,7 @@ test("readiness reports missing configuration without secret values", () => {
     baseUrl: "http://localhost:8080",
     openRouterApiKeySet: false,
     openCodeApiKeySet: false,
+    openCodeBaseUrlSet: false,
   });
   assert.equal(readiness.readyForLiveOAuth, false);
   assert.equal(readiness.readyForLiveAiEditing, false);
@@ -98,7 +103,21 @@ test("readiness reports missing configuration without secret values", () => {
     "GITHUB_OAUTH_REDIRECT_URI must be an HTTPS URL",
     "GITHUB_TOKEN_ENCRYPTION_KEY must decode to 32 bytes",
     "CLOUD_BASE_URL must be an HTTPS URL",
-    "no AI provider key is configured for live AI file planning",
+    "no usable AI provider is configured for live AI file planning",
   ]);
   assert.equal(JSON.stringify(readiness).includes("marker"), false);
+});
+
+test("readiness does not treat an OpenCode key without a server as live AI", () => {
+  const readiness = getConfigReadiness(github(), {
+    baseUrl: "https://backend.example.invalid",
+    openRouterApiKeySet: false,
+    openCodeApiKeySet: true,
+    openCodeBaseUrlSet: false,
+  });
+  assert.equal(readiness.readyForLiveAiEditing, false);
+  assert.equal(readiness.cloudBackend.openCodeBaseUrlSet, false);
+  assert.deepEqual(readiness.blockers, [
+    "OPENCODE_BASE_URL is not set; the OpenCode HTTP fallback is unavailable",
+  ]);
 });

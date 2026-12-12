@@ -98,7 +98,11 @@ A host, DNS domain and configured secrets are still required, and no credential 
 | `GITHUB_OAUTH_REDIRECT_URI` | HTTPS callback URL. On Render it defaults to `<base>/api/github/oauth/callback`; set it only to override that value. |
 | `GITHUB_TOKEN_ENCRYPTION_KEY` | Base64 of 32 random bytes for AES-256-GCM token storage. |
 | `GITHUB_APP_CALLBACK_URL` | Mobile deep link used after OAuth redirects. |
-| `OPENCODE_API_KEY`, `OPENROUTER_API_KEY` | At least one is required for live AI file planning. |
+| `OPENROUTER_API_KEY` | Primary AI provider for live file planning and text fallback. |
+| `OPENCODE_API_KEY` | Optional OpenCode Zen account key; alias `OPENCODE_ZEN_API_KEY`. Free CLI models need no key. |
+| `OPENCODE_BASE_URL` | Optional external OpenCode server for the HTTP fallback. Not needed by the CLI. |
+| `OPENCODE_MODEL` | Optional coding-CLI model; default `opencode/big-pickle`, or `openrouter/<model>` for OpenRouter. |
+| `OPENCODE_MODELS` | Optional comma-separated OpenCode HTTP fallback catalog; model IDs only, no `opencode/` prefix. |
 | `RATE_LIMIT_ENABLED` | Defaults to `1`; set to `0` only for isolated local tests. |
 | `TRUST_PROXY` | Set to `1` when Caddy is the sole public entry point, so per-client limits use `X-Forwarded-For`; otherwise spoofable proxy headers are ignored. |
 

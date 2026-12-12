@@ -17,6 +17,7 @@ export interface CloudConfig {
   codingEngine: "auto" | "opencode" | "ai";
   openCodeCli: string;
   openCodeModel: string;
+  openCodeBaseUrlSet: boolean;
   database: {
     backend: "turso" | "sqlite";
     tursoUrlSet: boolean;
@@ -99,9 +100,11 @@ export function loadConfig(): CloudConfig {
   const port = Number(process.env.PORT || DEFAULTS.port);
   const host = process.env.HOST || DEFAULTS.host;
   const baseUrl = publicBaseUrl();
-  const openCodeBaseUrl = process.env.OPENCODE_BASE_URL || DEFAULTS.openCodeBaseUrl;
-  const openCodeApiKey = process.env.OPENCODE_API_KEY || DEFAULTS.openCodeApiKey;
-  const openRouterApiKey = process.env.OPENROUTER_API_KEY || DEFAULTS.openRouterApiKey;
+  const openCodeBaseUrlRaw = envValue("OPENCODE_BASE_URL");
+  const openCodeBaseUrl = openCodeBaseUrlRaw || DEFAULTS.openCodeBaseUrl;
+  // OpenCode Zen accepts OPENCODE_ZEN_API_KEY as an alias for OPENCODE_API_KEY.
+  const openCodeApiKey = envValue("OPENCODE_API_KEY") || envValue("OPENCODE_ZEN_API_KEY") || DEFAULTS.openCodeApiKey;
+  const openRouterApiKey = envValue("OPENROUTER_API_KEY") || DEFAULTS.openRouterApiKey;
   const codingEngineRaw = (process.env.CODING_ENGINE || "auto").toLowerCase();
   const codingEngine = codingEngineRaw === "opencode" || codingEngineRaw === "ai" ? codingEngineRaw : "auto";
   const workerEnabled = (process.env.CLOUD_WORKER_ENABLED ?? (process.env.NODE_ENV === "production" ? "1" : "0")) !== "0";
@@ -167,6 +170,7 @@ export function loadConfig(): CloudConfig {
     codingEngine,
     openCodeCli: process.env.OPENCODE_CLI || "",
     openCodeModel: process.env.OPENCODE_MODEL || "opencode/big-pickle",
+    openCodeBaseUrlSet: Boolean(openCodeBaseUrlRaw),
     database: {
       backend: tursoDatabaseUrl ? "turso" : "sqlite",
       tursoUrlSet: Boolean(tursoDatabaseUrl),

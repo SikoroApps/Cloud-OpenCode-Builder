@@ -56,7 +56,7 @@ export function evaluateDeploymentReadiness(
   if (!checks.oauthRedirectPathValid && readiness.githubOAuth.redirectUriHttps) {
     blockers.push("GITHUB_OAUTH_REDIRECT_URI path must be /api/github/oauth/callback");
   }
-  if (!checks.liveAiReady) blockers.push("no AI provider key is configured for live AI file planning");
+  if (!checks.liveAiReady) blockers.push("no usable AI provider is configured for live AI file planning");
   if (!input.healthUrlConfigured) blockers.push("DEPLOYMENT_HEALTH_URL is not configured");
   else if (!input.healthUrlIsHttps) blockers.push("DEPLOYMENT_HEALTH_URL must use https");
   if (input.healthUrlConfigured && !checks.healthCheckOk) blockers.push("deployment health check did not return 200");

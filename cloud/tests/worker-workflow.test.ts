@@ -35,6 +35,10 @@ test("worker workflow installs the real CLI and runs the durable worker", () => 
   assert.match(workflow, /npm ci --omit=dev/);
   assert.match(workflow, /opencode-ai@1\.19\.6/);
   assert.match(workflow, /opencode --version/);
+  assert.match(workflow, /OPENROUTER_API_KEY: \$\{\{ secrets\.OPENROUTER_API_KEY \}\}/);
+  assert.match(workflow, /OPENCODE_API_KEY: \$\{\{ secrets\.OPENCODE_API_KEY \}\}/);
+  assert.match(workflow, /OPENCODE_ZEN_API_KEY: \$\{\{ secrets\.OPENCODE_ZEN_API_KEY \}\}/);
+  assert.match(workflow, /OPENCODE_MODEL: \$\{\{ vars\.OPENCODE_MODEL \}\}/);
   assert.match(workflow, /src\/worker-cli\.ts/);
   assert.match(workflow, /CLOUD_WORKER_MAX_TASKS/);
   assert.match(workflow, /CLOUD_WORKER_BUDGET_MS/);

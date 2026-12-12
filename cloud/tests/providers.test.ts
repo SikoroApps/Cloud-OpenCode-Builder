@@ -128,3 +128,26 @@ test("opencode builds a chat transcript and parses provider output", async () =>
   assert.ok("result" in result);
   assert.equal(result.result.content, "OPENCODE_OK");
 });
+
+test("opencode HTTP provider fails fast without an explicit server URL", async () => {
+  const originalBaseUrl = process.env.OPENCODE_BASE_URL;
+  delete process.env.OPENCODE_BASE_URL;
+  let called = false;
+  try {
+    const provider = createOpenCodeProvider({
+      apiKey: "test-opencode-key",
+      fetchImpl: async () => {
+        called = true;
+        return jsonResponse({});
+      },
+    });
+    const result = await provider.complete({ candidate: openCodeCandidate, messages: [{ role: "user", content: "hi" }] });
+    assert.equal(called, false);
+    assert.ok("error" in result);
+    assert.equal(result.error.message, "opencode_server_not_configured");
+    assert.equal(result.error.status, 503);
+  } finally {
+    if (originalBaseUrl === undefined) delete process.env.OPENCODE_BASE_URL;
+    else process.env.OPENCODE_BASE_URL = originalBaseUrl;
+  }
+});

@@ -1,10 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FALLBACK_CHAIN, runAiFallback, isEligibleError } from "../src/ai.ts";
+import { FALLBACK_CHAIN, OPENCODE_FREE_MODELS, OPENROUTER_FREE_MODELS, runAiFallback, isEligibleError } from "../src/ai.ts";
 
-test("fallback chain includes all eleven OpenCode free models before OpenRouter", () => {
-  const openCodeModels = FALLBACK_CHAIN.filter((candidate) => candidate.kind === "opencode");
-  assert.deepEqual(openCodeModels.map((candidate) => candidate.id), [
+test("fallback chain starts with OpenRouter and includes all eleven OpenCode free models", () => {
+  assert.deepEqual(FALLBACK_CHAIN.slice(0, 2).map((candidate) => candidate.id), [
+    "openrouter/google/gemma-4-26b-a4b-it:free",
+    "openrouter/nvidia/nemotron-3.5-super-vl:free",
+  ]);
+  assert.deepEqual(OPENROUTER_FREE_MODELS.map((candidate) => candidate.id), [
+    "openrouter/google/gemma-4-26b-a4b-it:free",
+    "openrouter/nvidia/nemotron-3.5-super-vl:free",
+  ]);
+  assert.deepEqual(OPENCODE_FREE_MODELS.map((candidate) => candidate.id), [
     "opencode/big-pickle",
     "opencode/beam-free",
     "opencode/deepseek-v4.1-flash-free",
@@ -17,14 +24,11 @@ test("fallback chain includes all eleven OpenCode free models before OpenRouter"
     "opencode/nemotron-3.5-super-vl-free",
     "opencode/tidepool-alpha-free",
   ]);
-  assert.deepEqual(FALLBACK_CHAIN.slice(11).map((candidate) => candidate.id), [
-    "openrouter/baidu/ernie-5.5-flash-preview:free",
-    "openrouter/google/gemma-4-26b-a4b-it:free",
-  ]);
+  assert.deepEqual(FALLBACK_CHAIN.slice(2).map((candidate) => candidate.id), OPENCODE_FREE_MODELS.map((candidate) => candidate.id));
 });
 
 
-test("automatic switching tries every OpenCode model in order before OpenRouter", async () => {
+test("automatic switching tries OpenRouter first and then every OpenCode model", async () => {
   const calls: string[] = [];
   const result = await runAiFallback({
     messages: [{ role: "user", content: "Hello" }],
@@ -32,25 +36,25 @@ test("automatic switching tries every OpenCode model in order before OpenRouter"
     providerFor: (candidate) => ({
       complete: async () => {
         calls.push(candidate.id);
-        if (candidate.kind === "opencode") {
+        if (candidate.kind === "openrouter") {
           return { error: { message: "temporarily unavailable", status: 503, kind: "unavailable" } };
         }
-        return { result: { content: "OPENROUTER_RECOVERED", finishReason: "stop" } };
+        return { result: { content: "OPENCODE_RECOVERED", finishReason: "stop" } };
       },
     }),
   });
-  assert.equal(calls.length, 12);
-  assert.equal(calls.slice(0, 11).every((id) => id.startsWith("opencode/")), true);
-  assert.equal(calls[11], "openrouter/baidu/ernie-5.5-flash-preview:free");
-  assert.equal(result.model, calls[11]);
-  assert.equal(result.content, "OPENROUTER_RECOVERED");
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.slice(0, 2), OPENROUTER_FREE_MODELS.map((candidate) => candidate.id));
+  assert.equal(calls[2], "opencode/big-pickle");
+  assert.equal(result.model, calls[2]);
+  assert.equal(result.content, "OPENCODE_RECOVERED");
 });
 
 test("eligible errors include rate limit and temporary server errors", () => {
   assert.equal(isEligibleError({ status: 429 }), true);
   assert.equal(isEligibleError({ status: 402 }), true);
   assert.equal(isEligibleError({ status: 500 }), true);
-  assert.equal(isEligibleError({ status: 404 }), false);
+  assert.equal(isEligibleError({ status: 404 }), true);
 });
 
 test("fallback switches to the next model after an eligible error", async () => {
@@ -60,14 +64,14 @@ test("fallback switches to the next model after an eligible error", async () => 
     providerFor: (candidate) => ({
       complete: async () => {
         calls.push(candidate.id);
-        if (candidate.id === "opencode/big-pickle") {
+        if (candidate.id === FALLBACK_CHAIN[0].id) {
           return { error: { message: "free usage limit reached", status: 429, kind: "rate_limit" } };
         }
         return { result: { content: "FALLBACK_OK", finishReason: "stop" } };
       },
     }),
   });
-  assert.equal(result.model, "opencode/beam-free");
+  assert.equal(result.model, FALLBACK_CHAIN[1].id);
   assert.equal(result.content, "FALLBACK_OK");
   assert.equal(calls.length, 2);
 });
@@ -81,7 +85,7 @@ test("fallback stops after a non-eligible error", async () => {
       providerFor: (candidate) => ({
         complete: async () => {
           calls += 1;
-          return { error: { message: "not found", status: 404, kind: "not_found" } };
+          return { error: { message: "bad request", status: 400, kind: "bad_request" } };
         },
       }),
     }),
@@ -128,50 +132,55 @@ test("transport rejections across the whole chain are bounded and exhaust", asyn
   assert.equal(sawSignal, true);
 });
 
-test("real provider adapters recover through OpenRouter after controlled OpenCode rate limits", async () => {
+test("real provider adapters recover through OpenCode after controlled OpenRouter rate limits", async () => {
   const originalFetch = globalThis.fetch;
   const originalOpenCodeKey = process.env.OPENCODE_API_KEY;
   const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
+  const originalOpenCodeBaseUrl = process.env.OPENCODE_BASE_URL;
   const calls: string[] = [];
   process.env.OPENCODE_API_KEY = "test-opencode-key";
   process.env.OPENROUTER_API_KEY = "test-openrouter-key";
+  process.env.OPENCODE_BASE_URL = "http://127.0.0.1:49374";
   globalThis.fetch = (async (input: any) => {
     const url = String(input);
     calls.push(url);
     if (url.endsWith("/api/v1/models")) {
       return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
-    if (url.endsWith("/api/experimental/generate/text")) {
-      return new Response(JSON.stringify({ message: "free usage limit reached" }), {
+    if (url.endsWith("/api/v1/chat/completions")) {
+      return new Response(JSON.stringify({ error: { message: "free usage limit reached" } }), {
         status: 429,
         headers: { "Content-Type": "application/json" },
       });
     }
-    if (url.endsWith("/api/v1/chat/completions")) {
-      return new Response(JSON.stringify({
-        choices: [{ message: { content: "OPENROUTER_RECOVERED" }, finish_reason: "stop" }],
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.endsWith("/api/experimental/generate/text")) {
+      return new Response(JSON.stringify({ data: { content: "OPENCODE_RECOVERED", finishReason: "stop" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }
     throw new Error(`unexpected request ${url}`);
   }) as typeof fetch;
 
   try {
     const result = await runAiFallback({
-      messages: [{ role: "user", content: "Reply with exactly OPENROUTER_RECOVERED" }],
+      messages: [{ role: "user", content: "Reply with exactly OPENCODE_RECOVERED" }],
       backoffMs: 0,
     });
-    assert.equal(result.model, "openrouter/baidu/ernie-5.5-flash-preview:free");
-    assert.equal(result.content, "OPENROUTER_RECOVERED");
-    assert.equal(result.attempts.length, 12);
-    assert.equal(result.attempts.slice(0, 11).every((attempt) => attempt.finishReason === "error"), true);
-    assert.equal(calls.filter((url) => url.endsWith("/api/experimental/generate/text")).length, 11);
-    assert.equal(calls.filter((url) => url.endsWith("/api/v1/chat/completions")).length, 1);
+    assert.equal(result.model, "opencode/big-pickle");
+    assert.equal(result.content, "OPENCODE_RECOVERED");
+    assert.equal(result.attempts.length, 3);
+    assert.equal(result.attempts.slice(0, 2).every((attempt) => attempt.finishReason === "error"), true);
+    assert.equal(calls.filter((url) => url.endsWith("/api/v1/chat/completions")).length, 2);
+    assert.equal(calls.filter((url) => url.endsWith("/api/experimental/generate/text")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalOpenCodeKey === undefined) delete process.env.OPENCODE_API_KEY;
     else process.env.OPENCODE_API_KEY = originalOpenCodeKey;
     if (originalOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
+    if (originalOpenCodeBaseUrl === undefined) delete process.env.OPENCODE_BASE_URL;
+    else process.env.OPENCODE_BASE_URL = originalOpenCodeBaseUrl;
   }
 });
 

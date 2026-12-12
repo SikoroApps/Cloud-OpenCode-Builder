@@ -5,9 +5,9 @@
 - **Android client** (`android/`): Kotlin + Jetpack Compose, minSdk 26. Communicates with the
   cloud backend over HTTPS only. Stores OAuth/session material in Android Keystore-backed encrypted
   storage; no provider key is embedded in the APK.
-- **Cloud backend** (`cloud/`): Node.js 22 service that hosts auth, chat history, the free five-model
-  text fallback chain, image upload/understanding/generation, GitHub integration, build
-  orchestration, artifact delivery, real-time web search and persistent cloud tasks.
+- **Cloud backend** (`cloud/`): Node.js 22 service that hosts auth, chat history, the free
+  OpenRouter-primary text fallback chain, image upload/understanding/generation, GitHub integration,
+  build orchestration, artifact delivery, real-time web search and persistent cloud tasks.
 - **SQLite persistence**: users, sessions, chat history, OAuth state/connections, projects, project
   files/commits/builds, download grants, images and cloud tasks. In the container the database lives
   under `/data`, which must be a persistent volume.
@@ -16,9 +16,14 @@
 
 ## AI and media services
 
-- Text chat uses the approved free fallback chain in `cloud/src/ai.ts`. The order is unchanged:
-  `opencode/big-pickle`, `opencode/deepseek-v4.1-flash-free`, `opencode/flint-40b-free`,
-  `openrouter/baidu/ernie-5.5-flash-preview:free`, `openrouter/google/gemma-4-26b-a4b-it:free`.
+- Text chat uses the free fallback chain in `cloud/src/ai.ts`. OpenRouter is primary:
+  `openrouter/google/gemma-4-26b-a4b-it:free`, `openrouter/nvidia/nemotron-3.5-super-vl:free`,
+  then the OpenCode Zen models (`opencode/big-pickle` onward). Live OpenRouter discovery inserts
+  additional free OpenRouter models before the OpenCode fallback.
+- The OpenCode CLI is the coding engine. Free CLI models run anonymously with zero credentials
+  (verified in the container); `OPENCODE_API_KEY` or its `OPENCODE_ZEN_API_KEY` alias adds a Zen
+  account for authenticated/paid models and higher limits. `OPENCODE_MODEL` can select an OpenRouter
+  model for the CLI.
 - Image understanding uses a free OpenRouter vision model over `OPENROUTER_API_KEY`; the key is
   backend-only.
 - Image generation uses a fixed free Pollinations endpoint. The prompt is encoded and the response is

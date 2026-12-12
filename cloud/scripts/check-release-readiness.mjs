@@ -44,8 +44,12 @@ if (backendBaseUrl) {
   }
 }
 
-const providerKeyNames = ["OPENCODE_API_KEY", "OPENROUTER_API_KEY"]
-  .filter((name) => Boolean(process.env[name]));
+// OpenRouter is usable with just its key. The OpenCode HTTP fallback also
+// needs an explicit server; an OpenCode key alone must not claim readiness.
+const providerKeyNames = [
+  ...(process.env.OPENROUTER_API_KEY ? ["OPENROUTER_API_KEY"] : []),
+  ...(process.env.OPENCODE_API_KEY && process.env.OPENCODE_BASE_URL ? ["OPENCODE_API_KEY"] : []),
+];
 
 const result = evaluateReleaseReadiness({
   signingSecretNames,

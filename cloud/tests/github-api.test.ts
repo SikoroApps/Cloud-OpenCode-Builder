@@ -752,6 +752,7 @@ test("configuration readiness endpoint returns masked checks only", async () => 
       baseUrl: "https://backend.example.invalid",
       openRouterApiKeySet: true,
       openCodeApiKeySet: false,
+      openCodeBaseUrlSet: false,
     },
   });
   try {

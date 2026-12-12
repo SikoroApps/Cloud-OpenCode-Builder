@@ -12,6 +12,7 @@ export interface ReadinessCloudContext {
   baseUrl: string;
   openRouterApiKeySet: boolean;
   openCodeApiKeySet: boolean;
+  openCodeBaseUrlSet: boolean;
 }
 
 export interface ConfigReadiness {
@@ -32,6 +33,7 @@ export interface ConfigReadiness {
     baseUrlHttps: boolean;
     openRouterKeySet: boolean;
     openCodeKeySet: boolean;
+    openCodeBaseUrlSet: boolean;
   };
   requiredActionsSecrets: string[];
   manualChecks: string[];
@@ -92,8 +94,13 @@ export function getConfigReadiness(github: GithubConfig, cloud: ReadinessCloudCo
   if (!appCallbackSchemeValid) blockers.push("GITHUB_APP_CALLBACK_URL must use the cloudopencode scheme");
   if (!baseUrlHttps) blockers.push("CLOUD_BASE_URL must be an HTTPS URL");
 
-  const readyForLiveAiEditing = cloud.openRouterApiKeySet || cloud.openCodeApiKeySet;
-  if (!readyForLiveAiEditing) blockers.push("no AI provider key is configured for live AI file planning");
+  const readyForLiveAiEditing = cloud.openRouterApiKeySet ||
+    (cloud.openCodeApiKeySet && cloud.openCodeBaseUrlSet);
+  if (!readyForLiveAiEditing) {
+    blockers.push(cloud.openCodeApiKeySet && !cloud.openCodeBaseUrlSet
+      ? "OPENCODE_BASE_URL is not set; the OpenCode HTTP fallback is unavailable"
+      : "no usable AI provider is configured for live AI file planning");
+  }
 
   return {
     githubOAuth: {
@@ -113,6 +120,7 @@ export function getConfigReadiness(github: GithubConfig, cloud: ReadinessCloudCo
       baseUrlHttps,
       openRouterKeySet: cloud.openRouterApiKeySet,
       openCodeKeySet: cloud.openCodeApiKeySet,
+      openCodeBaseUrlSet: cloud.openCodeBaseUrlSet,
     },
     requiredActionsSecrets: [...REQUIRED_ACTIONS_SECRET_NAMES],
     manualChecks: [
