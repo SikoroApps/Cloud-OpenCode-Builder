@@ -4,12 +4,17 @@ export interface DispatchResult {
   skipped?: "not_configured" | "invalid_repo";
 }
 
+export interface DispatchOptions {
+  /** A user OAuth token can dispatch the public worker repository without a server-wide secret. */
+  token?: string;
+}
+
 /**
  * Asks the GitHub Actions worker to pick up a task immediately. The scheduled
  * workflow remains the fallback when dispatch is not configured or fails.
  */
-export async function dispatchCloudTask(taskId: string): Promise<DispatchResult> {
-  const token = process.env.CLOUD_WORKER_DISPATCH_TOKEN || "";
+export async function dispatchCloudTask(taskId: string, options: DispatchOptions = {}): Promise<DispatchResult> {
+  const token = options.token || process.env.CLOUD_WORKER_DISPATCH_TOKEN || "";
   const repo = process.env.CLOUD_WORKER_REPO || "";
   if (!token || !repo) return { ok: false, skipped: "not_configured" };
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { ok: false, skipped: "invalid_repo" };

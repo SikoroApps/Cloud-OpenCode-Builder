@@ -25,7 +25,7 @@ jobs:
     env:
       CLOUD_WORKER_MAX_TASKS: "2"
       CLOUD_WORKER_BUDGET_MS: "900000"
-      OPENCODE_MODEL_TIMEOUT_MS: "120000"
+      OPENCODE_MODEL_TIMEOUT_MS: "240000"
     steps:
       - name: Checkout
         uses: actions/checkout@v7

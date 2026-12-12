@@ -59,12 +59,13 @@ A model failure is recorded in the task error only after the whole catalog is ex
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Backend suite | TESTED | `npm test`: 179 tests, 177 passed, 2 skipped (Turso integration needs live credentials) |
+| Backend suite | TESTED | `npm test`: 180 tests, 178 passed, 2 skipped (Turso integration needs live credentials) |
 | Scaffold builds locally | TESTED | Generated project assembled with Gradle 8.9 and Android SDK 35; `BUILD SUCCESSFUL` |
 | Android app/test sources compile | TESTED | `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin` |
 | Worker callback and APK resolution | TESTED | `cloud/tests/app-builder.test.ts` end-to-end HTTP test |
 | `build_app` executor dispatch | TESTED | `cloud/tests/task-executor.test.ts` |
 | Automatic model fallback under controlled failure | TESTED | `cloud/tests/opencode-agent.test.ts` uses a failing stub model, then a successful model |
+| User-token worker dispatch | TESTED | `cloud/tests/dispatch.test.ts` verifies the explicit OAuth token is used when no server dispatch secret exists |
 | Live OpenCode/OpenRouter request | NOT RUN | Requires provider keys and a live worker run |
 | Live GitHub OAuth/repository/build | NOT RUN | Requires OAuth app credentials and `workflow` scope grant |
 | Production deployment of this change | PLANNED | Render auto-deploy follows merge to `main` |
