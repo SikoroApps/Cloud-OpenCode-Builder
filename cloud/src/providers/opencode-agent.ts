@@ -258,3 +258,52 @@ export function createOpenCodeCliAgent(options: OpenCodeCliAgentOptions = {}): C
     },
   };
 }
+
+export interface OpenCodeFallbackAgentOptions {
+  /** Per-model timeout; the worker budget still bounds the whole task. */
+  timeoutMs?: number;
+  cliPath?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Tries each configured OpenCode model in order. OpenRouter free models are
+ * first in the worker catalog, with OpenCode Zen models as the final fallback.
+ * A failed model never stops the chain; the task executor can still fall back
+ * to the OpenRouter file planner when every CLI model fails.
+ */
+export function createOpenCodeFallbackAgent(models: string[], options: OpenCodeFallbackAgentOptions = {}): CodingAgent {
+  const uniqueModels = [...new Set(models.map((model) => model.trim()).filter(Boolean))];
+  if (!uniqueModels.length) throw new CodingAgentError("opencode_models_empty");
+  const timeoutMs = Math.max(5_000, Math.min(options.timeoutMs ?? 180_000, 900_000));
+  const agents = uniqueModels.map((model) => ({
+    model,
+    agent: createOpenCodeCliAgent({ cliPath: options.cliPath, model, timeoutMs, env: options.env }),
+  }));
+
+  return {
+    name: "opencode-cli-fallback",
+
+    async available(): Promise<boolean> {
+      for (const { agent } of agents) {
+        if (await agent.available()) return true;
+      }
+      return false;
+    },
+
+    async run(input: CodingAgentRunInput): Promise<CodingAgentResult> {
+      const failures: string[] = [];
+      for (const { model, agent } of agents) {
+        if (input.signal?.aborted) throw new CodingAgentError("cancelled");
+        try {
+          return await agent.run(input);
+        } catch (error) {
+          if (input.signal?.aborted) throw new CodingAgentError("cancelled");
+          const code = error instanceof CodingAgentError ? error.code : "opencode_model_failed";
+          failures.push(`${model}:${code}`);
+        }
+      }
+      throw new CodingAgentError("opencode_models_exhausted", failures.join("; ").slice(0, 800));
+    },
+  };
+}

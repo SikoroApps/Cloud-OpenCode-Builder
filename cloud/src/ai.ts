@@ -60,11 +60,11 @@ export interface AiCompletionOutcome {
   error?: AiError;
 }
 
-export function createAiProvider(candidate: FallbackCandidate): {
+export function createAiProvider(candidate: FallbackCandidate, maxTokens?: number): {
   complete(input: { candidate: FallbackCandidate; messages: { role: string; content: string }[]; signal?: AbortSignal }): Promise<AiCompletionOutcome>;
 } {
   return candidate.kind === "openrouter"
-    ? createOpenRouterProvider()
+    ? createOpenRouterProvider({ maxTokens })
     : createOpenCodeProvider();
 }
 
@@ -76,6 +76,7 @@ export async function runAiFallback(input: {
   /** Injectable for deterministic tests; production uses bounded exponential backoff. */
   backoffMs?: number;
   attemptTimeoutMs?: number;
+  maxTokens?: number;
 }): Promise<AiRunResult> {
   if (process.env.CLOUD_AI_STUB === "1") {
     const lastUser = [...input.messages].reverse().find((message) => message.role === "user");
@@ -94,7 +95,7 @@ export async function runAiFallback(input: {
   ];
   const maxAttempts = Math.max(1, Math.min(input.maxAttempts ?? fallbackChain.length, fallbackChain.length));
   const attempts: AiAttemptResult[] = [];
-  const providerFor = input.providerFor ?? ((candidate: FallbackCandidate) => createAiProvider(candidate));
+  const providerFor = input.providerFor ?? ((candidate: FallbackCandidate) => createAiProvider(candidate, input.maxTokens));
 
   const backoffMs = Math.max(0, input.backoffMs ?? DEFAULT_BACKOFF_MS);
   const attemptTimeoutMs = Math.max(1, input.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS);

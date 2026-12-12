@@ -167,6 +167,9 @@ const REQUIRED_GITHUB_OAUTH_SCOPES = ["public_repo", "workflow"];
 
 export function hasRequiredGithubScopes(scope: string): boolean {
   const granted = new Set(scope.split(/\s+/).filter(Boolean));
+  // GitHub may return `repo` instead of the narrower `public_repo` when the
+  // user grants full repository access; `repo` satisfies that requirement.
+  if (granted.has("repo")) granted.add("public_repo");
   return REQUIRED_GITHUB_OAUTH_SCOPES.every((required) => granted.has(required));
 }
 

@@ -6,6 +6,7 @@ export interface OpenRouterProviderOptions {
   appUrl?: string;
   appName?: string;
   fetchImpl?: typeof fetch;
+  maxTokens?: number;
 }
 
 export interface OpenRouterCatalogOptions {
@@ -56,6 +57,7 @@ export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}
   const appUrl = options.appUrl !== undefined ? options.appUrl : config.baseUrl;
   const appName = options.appName || "Cloud OpenCode Builder";
   const fetchImpl = options.fetchImpl || fetch;
+  const maxTokens = Math.max(256, Math.min(Number(options.maxTokens ?? 1024), 32_768));
 
   return {
     async complete({ candidate, messages, signal }) {
@@ -77,7 +79,7 @@ export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}
             role: message.role === "assistant" ? "assistant" : message.role === "system" ? "system" : "user",
             content: message.content,
           })),
-          max_tokens: 1024,
+          max_tokens: maxTokens,
         }),
       });
       const body = (await response.json().catch(() => ({}))) as any;

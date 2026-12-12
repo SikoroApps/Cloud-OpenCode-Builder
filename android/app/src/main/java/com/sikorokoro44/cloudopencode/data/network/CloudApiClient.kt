@@ -23,6 +23,8 @@ interface CloudApiClient {
     fun history(token: String, sessionKey: String): Result<List<ChatMessageDto>>
     fun sendChat(token: String, sessionKey: String, content: String, webSearch: Boolean = false): Result<CloudChatResponse>
     fun githubOAuthStart(token: String): Result<GithubOAuthStart>
+    fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String? = null): Result<AppBuildJob>
+    fun getTask(token: String, taskId: String): Result<CloudTask>
     fun githubStatus(token: String): Result<GithubStatus>
     fun githubDisconnect(token: String): Result<GithubDisconnectResult>
     fun githubRepositories(token: String): Result<List<GithubRepository>>
@@ -43,6 +45,7 @@ interface CloudApiClient {
     fun buildLogs(token: String, buildId: String): Result<BuildLogSummary>
     fun buildArtifacts(token: String, buildId: String): Result<List<BuildArtifact>>
     fun apkDownloadLink(token: String, buildId: String, artifactId: Long): Result<ApkDownloadLink>
+    fun autoApk(token: String, buildId: String): Result<AutoApkDelivery>
     fun apkChecksum(token: String, buildId: String, artifactId: Long): Result<ApkChecksum>
     fun addLauncherIcon(token: String): Result<List<String>>
     fun signedReleaseWorkflow(token: String): Result<ReleaseTemplate>
@@ -141,8 +144,10 @@ class CloudApiClientImpl(
     }
 
     override fun logout(token: String): Result<Unit> {
-        return runCatching { request("POST", "/api/auth/logout", token, null) }
-            .map { Unit }
+        return runCatching {
+            request("POST", "/api/auth/logout", token, null)
+            Unit
+        }
     }
 
     override fun history(token: String, sessionKey: String): Result<List<ChatMessageDto>> {
@@ -217,10 +222,39 @@ class CloudApiClientImpl(
         GithubStatus(
             configured = response.optBoolean("configured"),
             connected = response.optBoolean("connected"),
+            reconnectRequired = response.optBoolean("reconnectRequired"),
             login = if (response.isNull("login")) null else response.optString("login"),
             scopes = if (response.isNull("scopes")) null else response.optString("scopes"),
             connectedAt = if (response.isNull("connectedAt")) null else response.optLong("connectedAt"),
         )
+    }
+
+    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?): Result<AppBuildJob> = runCatching {
+        val body = JSONObject()
+            .put("prompt", prompt)
+            .put("appName", appName)
+            .put("packageName", packageName)
+        if (!repoFullName.isNullOrBlank()) body.put("repoFullName", repoFullName)
+        val response = request("POST", "/api/app-builder/jobs", token, body)
+        val projectJson = response.optJSONObject("project")
+            ?: throw CloudApiError.Network("app build response missing project")
+        val taskJson = response.optJSONObject("task")
+            ?: throw CloudApiError.Network("app build response missing task")
+        AppBuildJob(
+            project = projectFromJson(projectJson),
+            task = taskFromJson(taskJson),
+            appName = response.optString("appName"),
+            packageName = response.optString("packageName"),
+            models = stringArray(response.optJSONArray("models")),
+            automaticModelFallback = response.optBoolean("automaticModelFallback"),
+        )
+    }
+
+    override fun getTask(token: String, taskId: String): Result<CloudTask> = runCatching {
+        val encoded = java.net.URLEncoder.encode(taskId, "UTF-8")
+        val response = request("GET", "/api/tasks/$encoded", token, null)
+        response.optJSONObject("task")?.let(::taskFromJson)
+            ?: throw CloudApiError.Network("task lookup failed")
     }
 
     override fun githubDisconnect(token: String): Result<GithubDisconnectResult> = runCatching {
@@ -444,6 +478,23 @@ class CloudApiClientImpl(
         )
     }
 
+    override fun autoApk(token: String, buildId: String): Result<AutoApkDelivery> = runCatching {
+        val encoded = java.net.URLEncoder.encode(buildId, "UTF-8")
+        val response = request("GET", "/api/projects/build/apk?buildId=$encoded", token, null)
+        AutoApkDelivery(
+            buildId = response.optString("buildId"),
+            runId = response.optLong("runId"),
+            artifactId = response.optLong("artifactId"),
+            artifactName = response.optString("artifactName"),
+            filename = response.optString("filename"),
+            sizeInBytes = response.optLong("sizeInBytes"),
+            sha256 = response.optString("sha256"),
+            downloadUrl = response.optString("downloadUrl"),
+            expiresAt = response.optLong("expiresAt"),
+            expiresIn = response.optLong("expiresIn"),
+        )
+    }
+
     override fun apkChecksum(token: String, buildId: String, artifactId: Long): Result<ApkChecksum> = runCatching {
         val encoded = java.net.URLEncoder.encode(buildId, "UTF-8")
         val response = request(
@@ -613,6 +664,8 @@ class CloudApiClientImpl(
         maxAttempts = json.optInt("maxAttempts", 3),
         result = if (json.isNull("result")) null else json.optString("result"),
         lastError = if (json.isNull("lastError")) null else json.optString("lastError"),
+        buildId = if (json.isNull("buildId")) null else json.optString("buildId"),
+        appliedAt = if (json.isNull("appliedAt")) null else json.optLong("appliedAt"),
         createdAt = json.optLong("createdAt"),
         updatedAt = json.optLong("updatedAt"),
     )
@@ -628,6 +681,7 @@ class CloudApiClientImpl(
         runUrl = if (json.isNull("runUrl")) null else json.optString("runUrl"),
         logsUrl = if (json.isNull("logsUrl")) null else json.optString("logsUrl"),
         error = if (json.isNull("error")) null else json.optString("error"),
+        taskId = if (json.isNull("taskId")) null else json.optString("taskId"),
         createdAt = json.optLong("createdAt"),
         updatedAt = json.optLong("updatedAt"),
     )

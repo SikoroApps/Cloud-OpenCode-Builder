@@ -42,7 +42,7 @@ test("worker workflow installs the real CLI and runs the durable worker", () => 
   assert.match(workflow, /src\/worker-cli\.ts/);
   assert.match(workflow, /CLOUD_WORKER_MAX_TASKS/);
   assert.match(workflow, /CLOUD_WORKER_BUDGET_MS/);
-  assert.match(workflow, /OPENCODE_TIMEOUT_MS/);
+  assert.match(workflow, /OPENCODE_MODEL_TIMEOUT_MS/);
   assert.match(workflow, /upload-artifact@v7/);
   assert.match(workflow, /cloud-task-worker-log/);
 });

@@ -100,6 +100,9 @@ export function createDefaultAiFilePlanner(): AiFilePlanner {
         { role: "system", content: "You are a precise JSON-only project file editor." },
         { role: "user", content: prompt },
       ],
+      maxAttempts: 4,
+      attemptTimeoutMs: 120_000,
+      maxTokens: 8192,
     });
     return { model: result.model, operations: parseAiFilePlan(result.content) };
   };

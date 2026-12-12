@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sikorokoro44.cloudopencode.data.network.ApkChecksum
 import com.sikorokoro44.cloudopencode.data.network.ApkDownloadLink
+import com.sikorokoro44.cloudopencode.data.network.AutoApkDelivery
 import com.sikorokoro44.cloudopencode.data.network.BuildArtifact
 import com.sikorokoro44.cloudopencode.data.network.BuildLogSummary
 import com.sikorokoro44.cloudopencode.data.network.CloudApiClient
@@ -54,6 +55,14 @@ data class CloudUiState(
     val githubStatus: GithubStatus? = null,
     val repositories: List<GithubRepository> = emptyList(),
     val selectedProjectName: String? = null,
+    val appPrompt: String = "",
+    val appNameInput: String = "",
+    val packageNameInput: String = "",
+    val appTask: CloudTask? = null,
+    val appBuild: ProjectBuild? = null,
+    val appApk: AutoApkDelivery? = null,
+    val appBuildPolling: Boolean = false,
+    val appBuildError: String? = null,
     val repoNameInput: String = "",
     val repoDescriptionInput: String = "",
     val files: List<ProjectFile> = emptyList(),
@@ -93,6 +102,7 @@ class CloudOpenCodeViewModel(
 
     private var lastFailedAction: (() -> Unit)? = null
     private var buildPollJob: Job? = null
+    private var appPollJob: Job? = null
 
     init {
         _state.update {
@@ -154,6 +164,9 @@ class CloudOpenCodeViewModel(
 
     fun clearMessage() = dismissMessage()
     fun updateChatInput(value: String) = _state.update { it.copy(chatInput = value) }
+    fun updateAppPrompt(value: String) = _state.update { it.copy(appPrompt = value) }
+    fun updateAppName(value: String) = _state.update { it.copy(appNameInput = value) }
+    fun updatePackageName(value: String) = _state.update { it.copy(packageNameInput = value) }
     fun updateRepoName(value: String) = _state.update { it.copy(repoNameInput = value) }
     fun updateRepoDescription(value: String) = _state.update { it.copy(repoDescriptionInput = value) }
     fun updateFileDraft(value: String) = _state.update { it.copy(fileDraft = value) }
@@ -200,6 +213,7 @@ class CloudOpenCodeViewModel(
 
     private fun clearSession() {
         buildPollJob?.cancel()
+        appPollJob?.cancel()
         lastFailedAction = null
         _state.update {
             it.copy(
@@ -279,6 +293,7 @@ class CloudOpenCodeViewModel(
             fetchBuilds(token)
             fetchTasks(token)
             fetchImages(token)
+            resumeAppBuild(token)
             _state.update { it.copy(loading = false) }
         }
     }
@@ -356,13 +371,18 @@ class CloudOpenCodeViewModel(
     }
 
     private suspend fun fetchGithub(token: String) {
-        client.githubStatus(token).onSuccess { status -> _state.update { it.copy(githubStatus = status) } }
-            .onFailure { error -> report("GitHub status unavailable", error, changeLoading = false) }
-        client.githubRepositories(token).onSuccess { repos -> _state.update { it.copy(repositories = repos) } }
-            .onFailure { error -> report("Repository list unavailable", error, changeLoading = false) }
-        client.selectedGithubProject(token).onSuccess { project ->
-            _state.update { it.copy(selectedProjectName = project?.repoFullName) }
-        }.onFailure { error -> report("Selected project unavailable", error, changeLoading = false) }
+        client.githubStatus(token).onSuccess { status ->
+            _state.update { it.copy(githubStatus = status) }
+            if (!status.connected) {
+                _state.update { it.copy(repositories = emptyList()) }
+                return@onSuccess
+            }
+            client.githubRepositories(token).onSuccess { repos -> _state.update { it.copy(repositories = repos) } }
+                .onFailure { error -> report("Repository list unavailable", error, changeLoading = false) }
+            client.selectedGithubProject(token).onSuccess { project ->
+                _state.update { it.copy(selectedProjectName = project?.repoFullName) }
+            }.onFailure { error -> report("Selected project unavailable", error, changeLoading = false) }
+        }.onFailure { error -> report("GitHub status unavailable", error, changeLoading = false) }
     }
 
     fun openGithubOAuth() {
@@ -439,6 +459,235 @@ class CloudOpenCodeViewModel(
                 fetchGithub(token)
             }.onFailure { error -> report("GitHub disconnect failed", error) }
         }
+    }
+
+    // ---- Prompt-to-app builder -----------------------------------------------------------
+
+    fun startAppBuild() {
+        val token = _state.value.token ?: return
+        val current = _state.value
+        val prompt = current.appPrompt.trim()
+        if (prompt.isBlank()) {
+            _state.update { it.copy(message = UiMessage("Describe the Android app you want to build", MessageSeverity.Error)) }
+            return
+        }
+        if (current.githubStatus?.connected != true) {
+            _state.update {
+                it.copy(
+                    message = UiMessage("Connect GitHub first; the generated app is committed to your repository", MessageSeverity.Error),
+                    selectedTab = TAB_GITHUB,
+                )
+            }
+            refreshGithub()
+            return
+        }
+        val appName = current.appNameInput.trim().ifBlank { "My App" }
+        val packageName = current.packageNameInput.trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(loading = true, message = null, appBuildError = null) }
+            client.createAppBuildJob(token, prompt, appName, packageName).onSuccess { job ->
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        appTask = job.task,
+                        appBuild = null,
+                        appApk = null,
+                        appBuildError = null,
+                        appBuildPolling = true,
+                        selectedProjectName = job.project.repoFullName,
+                        selectedBuildId = null,
+                        selectedArtifactId = null,
+                        apkDownloadUrl = null,
+                        apkDownloadExpiresAt = null,
+                        apkChecksum = null,
+                        apkDeliveryMessage = null,
+                        models = if (job.models.isNotEmpty()) job.models else it.models,
+                        message = UiMessage(
+                            "Building ${job.appName}. Generation and the cloud build run on the server; you can close the app.",
+                            MessageSeverity.Info,
+                        ),
+                    )
+                }
+                fetchFiles(token)
+                fetchBuilds(token)
+                fetchGithub(token)
+                pollAppBuild(token, job.task.id)
+            }.onFailure { error ->
+                _state.update { it.copy(loading = false) }
+                report("Could not start the app build", error, retry = { startAppBuild() })
+            }
+        }
+    }
+
+    private fun pollAppBuild(token: String, taskId: String) {
+        appPollJob?.cancel()
+        appPollJob = viewModelScope.launch(Dispatchers.IO) {
+            repeat(240) {
+                val task = client.getTask(token, taskId).getOrElse { error ->
+                    _state.update { it.copy(appBuildPolling = false, appBuildError = UserFacingErrors.describe(error, "Task status unavailable")) }
+                    return@launch
+                }
+                _state.update { it.copy(appTask = task) }
+                when (task.status) {
+                    "failed", "cancelled" -> {
+                        _state.update {
+                            it.copy(
+                                appBuildPolling = false,
+                                appBuildError = task.lastError?.replace('_', ' ') ?: "The cloud task ${task.status}",
+                            )
+                        }
+                        return@launch
+                    }
+                    "succeeded" -> {
+                        val buildId = task.buildId ?: buildIdFromResult(task.result)
+                        if (buildId == null) {
+                            _state.update { it.copy(appBuildPolling = false, appBuildError = "The task completed without a cloud build") }
+                        } else {
+                            watchAppBuild(token, buildId)
+                        }
+                        return@launch
+                    }
+                }
+                delay(5_000)
+            }
+            _state.update {
+                it.copy(appBuildPolling = false, appBuildError = "The build is still running; reopen this screen to continue monitoring")
+            }
+        }
+    }
+
+    private suspend fun watchAppBuild(token: String, buildId: String) {
+        repeat(240) {
+            val build = client.refreshBuild(token, buildId).getOrElse { error ->
+                _state.update { it.copy(appBuildPolling = false, appBuildError = UserFacingErrors.describe(error, "Build status unavailable")) }
+                return
+            }
+            _state.update {
+                it.copy(
+                    appBuild = build,
+                    selectedBuildId = build.id,
+                    appBuildPolling = build.status != "completed",
+                    appBuildError = if (build.status == "completed" && build.conclusion != "success") {
+                        build.error?.replace('_', ' ') ?: "The cloud build failed"
+                    } else null,
+                )
+            }
+            fetchBuilds(token)
+            if (build.status == "completed") {
+                if (build.conclusion == "success") loadAutoApk(token, buildId) else _state.update { it.copy(appBuildPolling = false) }
+                return
+            }
+            delay(5_000)
+        }
+        _state.update { it.copy(appBuildPolling = false, appBuildError = "The cloud build is still running; refresh to continue monitoring") }
+    }
+
+    private fun loadAutoApk(token: String, buildId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastError: Throwable? = null
+            repeat(6) { attempt ->
+                val result = client.autoApk(token, buildId)
+                if (result.isSuccess) {
+                    val apk = result.getOrThrow()
+                    _state.update {
+                        it.copy(
+                            appApk = apk,
+                            apkDownloadUrl = apk.downloadUrl,
+                            apkDownloadExpiresAt = apk.expiresAt,
+                            selectedArtifactId = apk.artifactId,
+                            apkChecksum = ApkChecksum(
+                                buildId = apk.buildId,
+                                runId = apk.runId,
+                                artifactId = apk.artifactId,
+                                filename = apk.filename,
+                                sizeInBytes = apk.sizeInBytes,
+                                sha256 = apk.sha256,
+                            ),
+                            appBuildPolling = false,
+                            appBuildError = null,
+                            message = UiMessage("APK ready: ${apk.filename}", MessageSeverity.Success),
+                        )
+                    }
+                    return@launch
+                }
+                lastError = result.exceptionOrNull()
+                if (attempt < 5) delay(5_000)
+            }
+            _state.update {
+                it.copy(
+                    appBuildPolling = false,
+                    appBuildError = UserFacingErrors.describe(lastError, "The build succeeded but the APK artifact is not ready yet"),
+                )
+            }
+        }
+    }
+
+    private fun resumeAppBuild(token: String) {
+        val latest = _state.value.tasks.firstOrNull { it.kind == "build_app" } ?: return
+        _state.update { it.copy(appTask = latest) }
+        when (latest.status) {
+            "queued", "running" -> {
+                _state.update { it.copy(appBuildPolling = true) }
+                pollAppBuild(token, latest.id)
+            }
+            "succeeded" -> {
+                val buildId = latest.buildId ?: buildIdFromResult(latest.result)
+                if (buildId != null) {
+                    _state.update { it.copy(appBuildPolling = true) }
+                    appPollJob?.cancel()
+                    appPollJob = viewModelScope.launch(Dispatchers.IO) { watchAppBuild(token, buildId) }
+                }
+            }
+            "failed", "cancelled" -> _state.update {
+                it.copy(appBuildError = latest.lastError?.replace('_', ' ') ?: "The cloud task ${latest.status}", appBuildPolling = false)
+            }
+        }
+    }
+
+    private fun buildIdFromResult(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { org.json.JSONObject(raw).optString("buildId").takeIf { it.isNotBlank() } }.getOrNull()
+    }
+
+    fun openAppApk() {
+        val apk = _state.value.appApk ?: run {
+            _state.update { it.copy(appBuildError = "The APK is not ready yet") }
+            return
+        }
+        if (!client.isSecureUrl(apk.downloadUrl)) {
+            _state.update { it.copy(appBuildError = "Refusing to open a non-HTTPS APK link") }
+            return
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apk.downloadUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+        }.onFailure {
+            _state.update { it.copy(appBuildError = "No browser available to download the APK") }
+        }
+    }
+
+    fun downloadApkForBuild(buildId: String) {
+        val build = _state.value.builds.firstOrNull { it.id == buildId }
+        _state.update {
+            it.copy(
+                selectedBuildId = buildId,
+                appBuild = build,
+                appApk = null,
+                appBuildError = null,
+                apkDownloadUrl = null,
+                apkChecksum = null,
+            )
+        }
+        if (build == null) {
+            _state.update { it.copy(appBuildError = "Build not found") }
+            return
+        }
+        if (build.status != "completed" || build.conclusion != "success") {
+            _state.update { it.copy(appBuildError = "APK is available only after a successful build") }
+            return
+        }
+        val token = _state.value.token ?: return
+        loadAutoApk(token, buildId)
     }
 
     // ---- Files and commits ---------------------------------------------------------------
@@ -884,6 +1133,7 @@ class CloudOpenCodeViewModel(
 
     override fun onCleared() {
         buildPollJob?.cancel()
+        appPollJob?.cancel()
         super.onCleared()
     }
 

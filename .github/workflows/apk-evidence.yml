@@ -87,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(grep -a '^package=' apk-evidence.txt | cut -d= -f2)" = "com.sikorokoro44.cloudopencode.debug"
-          test "$(grep -a '^version_name=' apk-evidence.txt | cut -d= -f2)" = "0.1.1"
+          test "$(grep -a '^version_name=' apk-evidence.txt | cut -d= -f2)" = "0.2.0"
           grep -q 'placeholder_backend=NOT_FOUND' apk-evidence.txt
           grep -q 'build_config_test=PASSED' apk-evidence.txt
           grep -q 'Verifies' apk-evidence.txt

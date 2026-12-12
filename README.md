@@ -34,6 +34,20 @@ download signed APKs. Cloud tasks continue running even when the user's phone di
 - That artifact is a **debug** APK. A self-signed signed release was also produced and verified;
   production signing and a real public HTTPS backend remain blocked, as described below.
 
+## Prompt-to-app builder
+
+The Android home screen now accepts a natural-language app description and starts a durable
+`build_app` task. The backend writes a buildable Compose scaffold to a new or selected GitHub
+repository, the GitHub Actions worker runs OpenCode with automatic free-model fallback, the
+backend commits the generated files and dispatches the Android build, and the app resolves the
+`app-debug-apk` artifact automatically. The task survives phone disconnection and worker restarts
+because it is claimed from Turso with a lease. See [`docs/APP_BUILDER.md`](docs/APP_BUILDER.md).
+
+Local verification for this change: 179 backend tests (177 passed, 2 skipped), generated scaffold
+assembled successfully with Gradle 8.9 and Android SDK 35, and Android debug/androidTest sources
+compile. Live OpenCode, GitHub OAuth and production deployment still require the credentials and
+merge described in that document; they are not claimed here.
+
 ## AI model system
 
 Free models only. Fallback chain (in priority order):
