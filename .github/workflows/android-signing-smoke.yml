@@ -16,6 +16,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GRADLE_OPTS: "-Dorg.gradle.internal.repository.max.retries=5 -Dorg.gradle.internal.repository.initial.backoff=1000"
+
 concurrency:
   group: android-signing-smoke-${{ github.ref }}
   cancel-in-progress: false
@@ -44,9 +47,6 @@ jobs:
             -alias "test-only" \
             -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=CI Test Only, OU=Cloud OpenCode, O=SikoroApps, L=Test, ST=Test, C=US"
-      - name: Verify forced build dependencies
-        working-directory: android
-        run: ./gradlew verifyForcedDependencies --no-daemon
       - name: Assemble release APK with the test key
         working-directory: android
         env:
@@ -59,6 +59,18 @@ jobs:
             -Pandroid.injected.signing.store.password="test-only-password" \
             -Pandroid.injected.signing.key.alias="test-only" \
             -Pandroid.injected.signing.key.password="test-only-password"
+      - name: Verify forced build dependencies
+        working-directory: android
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew verifyForcedDependencies --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            echo "Dependency verification attempt ${attempt} failed; retrying after 20s."
+            sleep 20
+          done
+          exit 1
       - name: Verify signature, package and SDK levels
         working-directory: android
         run: |

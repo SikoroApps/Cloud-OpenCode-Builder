@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GRADLE_OPTS: "-Dorg.gradle.internal.repository.max.retries=5 -Dorg.gradle.internal.repository.initial.backoff=1000"
+
 concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -49,9 +52,6 @@ jobs:
       - name: Validate Gradle project
         working-directory: android
         run: ./gradlew projects --no-daemon
-      - name: Verify forced build dependencies
-        working-directory: android
-        run: ./gradlew verifyForcedDependencies --no-daemon
       - name: Run unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -85,6 +85,18 @@ jobs:
       - name: Assemble debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
+      - name: Verify forced build dependencies
+        working-directory: android
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew verifyForcedDependencies --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            echo "Dependency verification attempt ${attempt} failed; retrying after 20s."
+            sleep 20
+          done
+          exit 1
       - name: Verify APK package name
         shell: bash
         run: |
