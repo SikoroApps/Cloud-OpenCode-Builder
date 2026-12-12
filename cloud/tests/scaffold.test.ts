@@ -58,7 +58,7 @@ test("generated build workflow assembles and verifies the APK without secrets", 
   assert.ok(workflow.includes("gradle assembleDebug --no-daemon"));
   assert.ok(workflow.includes("apksigner verify --verbose"));
   assert.ok(workflow.includes("sha256sum"));
-  assert.ok(workflow.includes("actions/upload-artifact@v4"));
+  assert.ok(workflow.includes("actions/upload-artifact@v7"));
   assert.ok(!workflow.includes("secrets."));
 });
 
