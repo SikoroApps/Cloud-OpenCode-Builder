@@ -14,7 +14,7 @@ class BuildConfigurationTest {
 
     @Test
     fun versionNameIsSet() {
-        assertEquals("0.1.0", BuildConfig.VERSION_NAME)
+        assertEquals("0.1.1", BuildConfig.VERSION_NAME)
     }
 
     @Test
