@@ -25,6 +25,7 @@ test("scaffold produces a complete minimal Compose project", () => {
   for (const required of [
     "settings.gradle.kts",
     "build.gradle.kts",
+    "gradle.properties",
     "app/build.gradle.kts",
     "app/src/main/AndroidManifest.xml",
     "app/src/main/res/values/strings.xml",
@@ -40,6 +41,8 @@ test("scaffold produces a complete minimal Compose project", () => {
   assert.ok(result.files["app/build.gradle.kts"]?.includes("applicationId = \"com.acme.demo\""));
   assert.ok(result.files["app/build.gradle.kts"]?.includes("minSdk = 26"));
   assert.ok(result.files["app/build.gradle.kts"]?.includes("org.jetbrains.kotlin.plugin.compose"));
+  assert.ok(result.files["gradle.properties"]?.includes("android.useAndroidX=true"));
+  assert.ok(result.files["gradle/wrapper/gradle-wrapper.properties"]?.includes("gradle-8.9-bin.zip"));
   assert.ok(result.files["app/src/main/AndroidManifest.xml"]?.includes("android.intent.category.LAUNCHER"));
   const joined = Object.values(result.files).join("\n");
   assert.ok(!/ghp_|github_pat_|BEGIN (?:RSA |EC )?PRIVATE KEY|ANDROID_KEYSTORE_PASSWORD/.test(joined));

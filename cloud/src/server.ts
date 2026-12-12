@@ -6,6 +6,7 @@ import { createDefaultAiFilePlanner } from "./files.ts";
 import { createDevelopmentTaskExecutor } from "./task-executor.ts";
 import { initializeDatabase } from "./db.ts";
 import { createOpenCodeCliAgent } from "./providers/opencode-agent.ts";
+import { createHttpAppBuildApplier } from "./app-build-applier.ts";
 import { createTaskWorker, type TaskWorker } from "./worker.ts";
 
 console.log("cloud backend module loaded");
@@ -56,6 +57,7 @@ export async function startCloudServer(): Promise<void> {
           model: config.openCodeModel,
         }),
         codingEngine: config.codingEngine,
+        appBuildApplier: createHttpAppBuildApplier(),
       });
       workerHandle = createTaskWorker(executor, {
         pollIntervalMs: config.workerPollMs,

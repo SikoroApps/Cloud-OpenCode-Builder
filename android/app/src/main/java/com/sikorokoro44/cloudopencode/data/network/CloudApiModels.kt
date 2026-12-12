@@ -43,6 +43,7 @@ data class GithubOAuthStart(
 data class GithubStatus(
     val configured: Boolean,
     val connected: Boolean,
+    val reconnectRequired: Boolean = false,
     val login: String?,
     val scopes: String?,
     val connectedAt: Long?,
@@ -117,6 +118,7 @@ data class ProjectBuild(
     val runUrl: String?,
     val logsUrl: String?,
     val error: String?,
+    val taskId: String? = null,
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -165,6 +167,28 @@ data class ApkDownloadLink(
     val downloadUrl: String,
     val expiresAt: Long,
     val expiresIn: Long,
+)
+
+data class AutoApkDelivery(
+    val buildId: String,
+    val runId: Long,
+    val artifactId: Long,
+    val artifactName: String,
+    val filename: String,
+    val sizeInBytes: Long,
+    val sha256: String,
+    val downloadUrl: String,
+    val expiresAt: Long,
+    val expiresIn: Long,
+)
+
+data class AppBuildJob(
+    val project: GithubProject,
+    val task: CloudTask,
+    val appName: String,
+    val packageName: String,
+    val models: List<String>,
+    val automaticModelFallback: Boolean,
 )
 
 data class ApkChecksum(
@@ -226,6 +250,8 @@ data class CloudTask(
     val maxAttempts: Int = 3,
     val result: String? = null,
     val lastError: String? = null,
+    val buildId: String? = null,
+    val appliedAt: Long? = null,
     val createdAt: Long,
     val updatedAt: Long,
 )

@@ -26,6 +26,8 @@ export function cloudTaskDto(task: any): Record<string, unknown> {
     maxAttempts: Number(task.maxAttempts ?? 3),
     result: task.result ? String(task.result) : null,
     lastError: task.lastError ? String(task.lastError) : null,
+    buildId: task.buildId ? String(task.buildId) : null,
+    appliedAt: task.appliedAt == null ? null : Number(task.appliedAt),
     startedAt: task.startedAt == null ? null : Number(task.startedAt),
     finishedAt: task.finishedAt == null ? null : Number(task.finishedAt),
     createdAt: Number(task.createdAt),

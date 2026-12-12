@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOpenCodeCliAgent, CodingAgentError } from "../src/providers/opencode-agent.ts";
+import { createOpenCodeCliAgent, createOpenCodeFallbackAgent, CodingAgentError } from "../src/providers/opencode-agent.ts";
 
 function writeStub(body: string): { cliPath: string; cleanup: () => void } {
   const directory = mkdtempSync(join(tmpdir(), "opencode-stub-"));
@@ -132,6 +132,58 @@ test("opencode adapter rejects a non-zero exit", async () => {
     await assert.rejects(
       () => agent.run({ instruction: "x", files: [] }),
       (error: unknown) => error instanceof CodingAgentError && error.code === "opencode_exit_nonzero",
+    );
+  } finally {
+    stub.cleanup();
+  }
+});
+
+test("fallback agent switches models after a provider failure and returns the successful result", async () => {
+  const stub = writeStub(`
+const fs = require("fs");
+const path = require("path");
+const args = process.argv.slice(2);
+const dir = args[args.indexOf("--dir") + 1];
+const model = args[args.indexOf("-m") + 1];
+if (model.includes("fail")) {
+  console.log(JSON.stringify({ type: "error", error: { name: "APIError", data: { message: "rate limited" } } }));
+  process.exit(0);
+}
+fs.mkdirSync(path.join(dir, "app"), { recursive: true });
+fs.writeFileSync(path.join(dir, "app", "ok.txt"), model);
+console.log(JSON.stringify({ type: "result", text: "done" }));
+process.exit(0);
+`);
+  try {
+    const agent = createOpenCodeFallbackAgent(["opencode/fail-model", "opencode/ok-model"], {
+      cliPath: stub.cliPath,
+      timeoutMs: 20_000,
+    });
+    const result = await agent.run({ instruction: "build", files: [] });
+    assert.equal(result.model, "opencode/ok-model");
+    assert.equal(result.changes[0].path, "app/ok.txt");
+    assert.equal(result.changes[0].content, "opencode/ok-model");
+  } finally {
+    stub.cleanup();
+  }
+});
+
+test("fallback agent reports exhaustion only after every model fails", async () => {
+  const stub = writeStub(`
+console.log(JSON.stringify({ type: "error", error: { name: "APIError", data: { message: "quota exhausted" } } }));
+process.exit(0);
+`);
+  try {
+    const agent = createOpenCodeFallbackAgent(["opencode/fail-a", "opencode/fail-b"], {
+      cliPath: stub.cliPath,
+      timeoutMs: 20_000,
+    });
+    await assert.rejects(
+      () => agent.run({ instruction: "build", files: [] }),
+      (error: unknown) => error instanceof CodingAgentError
+        && error.code === "opencode_models_exhausted"
+        && /fail-a/.test(error.message)
+        && /fail-b/.test(error.message),
     );
   } finally {
     stub.cleanup();

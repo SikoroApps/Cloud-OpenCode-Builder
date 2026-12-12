@@ -87,6 +87,50 @@ test("a project task runs the coding agent and persists validated file changes",
   }
 });
 
+test("a build_app task applies generated files and dispatches a cloud build", async () => {
+  const db = useTempDatabase();
+  try {
+    const agent: CodingAgent = {
+      name: "fake-opencode",
+      async available() {
+        return true;
+      },
+      async run() {
+        return {
+          engine: "opencode-cli",
+          model: "openrouter/google/gemma-4-26b-a4b-it:free",
+          eventCount: 2,
+          changes: [{ path: "app/src/main/Notes.kt", content: "class Notes", change: "added" }],
+        };
+      },
+    };
+    const planner: AiFilePlanner = async () => ({ model: "unused", operations: [] });
+    let appliedInput: any = null;
+    const executor = createDevelopmentTaskExecutor({
+      aiFilePlanner: planner,
+      codingAgent: agent,
+      codingEngine: "opencode",
+      appBuildApplier: async (input) => {
+        appliedInput = input;
+        return { buildId: "build-1", status: "queued", runId: null, runUrl: null };
+      },
+    });
+    const { progress, context: ctx } = context();
+    const outcome = await executor.execute(
+      { id: "task-build", userId: "user-1", projectId: "project-1", description: "Build a notes app", kind: "build_app" },
+      ctx,
+    );
+    const parsed = JSON.parse(outcome.result);
+    assert.equal(parsed.buildId, "build-1");
+    assert.deepEqual(parsed.changedFiles, ["app/src/main/Notes.kt"]);
+    assert.equal(appliedInput.task.id, "task-build");
+    assert.deepEqual(appliedInput.changedFiles, ["app/src/main/Notes.kt"]);
+    assert.equal(progress.at(-1), 100);
+  } finally {
+    db.cleanup();
+  }
+});
+
 test("a project task falls back to the AI planner when the agent fails in auto mode", async () => {
   const db = useTempDatabase();
   try {

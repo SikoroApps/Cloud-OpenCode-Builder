@@ -15,7 +15,11 @@ object UserFacingErrors {
                 403 -> "This action is not permitted for your account or selected project."
                 404 -> "The requested resource was not found."
                 429 -> "Too many requests. Wait a moment and try again."
-                else -> error.errorMessage.replace('_', ' ').trim().takeIf { it.isNotBlank() }
+                else -> when {
+                    error.errorMessage == "github_reconnect_required" -> "GitHub authorization expired or was revoked. Reconnect GitHub."
+                    error.errorMessage == "github_workflow_scope_required" -> "Reconnect GitHub and allow workflow access so the cloud build can run."
+                    else -> error.errorMessage.replace('_', ' ').trim().takeIf { it.isNotBlank() }
+                }
             }
             is CloudApiError.Network -> error.errorMessage.trim().takeIf { it.isNotBlank() }
             else -> null

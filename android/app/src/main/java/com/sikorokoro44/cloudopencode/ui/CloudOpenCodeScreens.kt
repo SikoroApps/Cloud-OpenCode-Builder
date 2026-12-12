@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,13 +35,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import java.util.Date
 
-private val TABS = listOf("Home", "Chat", "Files", "GitHub", "Builds", "Tasks", "Images", "Settings")
+private val TABS = listOf("Create", "Chat", "Files", "GitHub", "Builds", "Tasks", "Images", "Settings")
 
 @Composable
 fun CloudOpenCodeApp(viewModel: CloudOpenCodeViewModel) {
@@ -205,29 +207,133 @@ private fun ScreenContent(viewModel: CloudOpenCodeViewModel, state: CloudUiState
 
 @Composable
 private fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("Dashboard", style = MaterialTheme.typography.titleLarge)
-        state.email?.let { Text("Signed in as $it") }
-        Text("GitHub: ${if (state.githubStatus?.connected == true) "connected as ${state.githubStatus?.login}" else "not connected"}")
-        Text("Projects: ${state.selectedProjectName ?: "none selected"}")
-        Text("Builds: ${state.builds.size}; tasks: ${state.tasks.size}")
-        Text("Models available: ${state.models.size}")
-        state.readiness?.let { readiness ->
-            Text("Live AI configured: ${readiness.readyForLiveAiEditing}")
-            Text("Live GitHub OAuth configured: ${readiness.readyForLiveOAuth}")
-            if (readiness.blockers.isNotEmpty()) {
-                Text("Configuration blockers:", style = MaterialTheme.typography.labelMedium)
-                readiness.blockers.forEach { blocker -> EmptyText("• $blocker") }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Build an Android app", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Describe the app in ordinary language. Cloud OpenCode writes the code, commits it to your GitHub repository, runs the build in GitHub Actions and gives you an APK.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val github = state.githubStatus
+                Text(
+                    when {
+                        github == null -> "GitHub status loading"
+                        github.connected -> "GitHub connected as ${github.login ?: "your account"}"
+                        github.reconnectRequired -> "GitHub needs reconnection"
+                        github.configured -> "GitHub is not connected"
+                        else -> "GitHub OAuth is not configured on the backend"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                if (github?.connected != true) {
+                    Button(onClick = { viewModel.openGithubOAuth() }, enabled = github?.configured == true) {
+                        Text(if (github?.reconnectRequired == true) "Reconnect GitHub" else "Connect GitHub")
+                    }
+                }
+                state.selectedProjectName?.let { Text("Current project: $it", style = MaterialTheme.typography.bodySmall) }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+        OutlinedTextField(
+            value = state.appPrompt,
+            onValueChange = viewModel::updateAppPrompt,
+            label = { Text("What should the app do?") },
+            placeholder = { Text("Example: a messaging app with phone registration, real-time chat, image sharing, voice messages, notifications and user profiles.") },
+            minLines = 5,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp).testTag("appPrompt"),
+        )
+        OutlinedTextField(
+            value = state.appNameInput,
+            onValueChange = viewModel::updateAppName,
+            label = { Text("App name (optional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = state.packageNameInput,
+            onValueChange = viewModel::updatePackageName,
+            label = { Text("Android package (optional, e.g. com.example.myapp)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Text("AI model: automatic free-model fallback", style = MaterialTheme.typography.labelLarge)
+        state.models.take(4).forEachIndexed { index, model ->
+            Text("${index + 1}. $model", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Button(
+            onClick = { viewModel.startAppBuild() },
+            enabled = !state.loading && !state.appBuildPolling && state.appPrompt.isNotBlank() && state.githubStatus?.connected == true,
+            modifier = Modifier.fillMaxWidth().testTag("buildAppButton"),
         ) {
-            Button(onClick = { viewModel.refreshAll() }) { Text("Refresh status") }
-            Button(onClick = { viewModel.setTab(1) }) { Text("Open chat") }
-            Button(onClick = { viewModel.setTab(4) }) { Text("Builds") }
-            Button(onClick = { viewModel.setTab(7) }) { Text("Settings") }
+            Text(if (state.appBuildPolling) "Building in the cloud…" else "Build App")
+        }
+        if (state.loading || state.appBuildPolling) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        AppBuildStatusCard(state, viewModel)
+
+        if (state.builds.isNotEmpty()) {
+            Text("Recent builds", style = MaterialTheme.typography.titleMedium)
+            state.builds.take(5).forEach { build ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${build.status.uppercase()} ${build.conclusion ?: ""}".trim(), style = MaterialTheme.typography.labelLarge)
+                            Text("${build.progress}% · ${Date(build.createdAt)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (build.status == "completed" && build.conclusion == "success") {
+                            TextButton(onClick = { viewModel.downloadApkForBuild(build.id) }) { Text("APK") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppBuildStatusCard(state: CloudUiState, viewModel: CloudOpenCodeViewModel) {
+    val task = state.appTask
+    val build = state.appBuild
+    if (task == null && build == null && state.appApk == null && state.appBuildError == null) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Cloud build", style = MaterialTheme.typography.titleMedium)
+            task?.let {
+                Text("Task: ${it.status.uppercase()} · ${it.progress}%", style = MaterialTheme.typography.bodyMedium)
+                if (it.status == "queued") Text("Waiting for a cloud worker…", style = MaterialTheme.typography.bodySmall)
+                if (it.status == "running") Text("Generating source code and applying it to GitHub…", style = MaterialTheme.typography.bodySmall)
+            }
+            build?.let {
+                Text("Build: ${it.status.uppercase()} ${it.conclusion ?: ""}".trim(), style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(
+                    progress = it.progress.coerceIn(0, 100) / 100f,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                Text("Progress: ${it.progress}%", style = MaterialTheme.typography.bodySmall)
+                it.runUrl?.let { url -> Text("Run: $url", style = MaterialTheme.typography.bodySmall) }
+            }
+            state.appBuildError?.let { error -> Text(error, color = MaterialTheme.colorScheme.error) }
+            state.appApk?.let { apk ->
+                Text("APK ready: ${apk.filename}", style = MaterialTheme.typography.titleSmall)
+                Text("Size: ${ApkDelivery.formatFileSize(apk.sizeInBytes)} · artifact ${apk.artifactId}", style = MaterialTheme.typography.bodySmall)
+                Text("SHA-256: ${apk.sha256}", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { viewModel.openAppApk() }, modifier = Modifier.fillMaxWidth()) { Text("Download APK") }
+            }
+            if (state.appBuildPolling) {
+                Text("Working in the cloud. You can close the app; the task continues on the server.", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -333,6 +439,9 @@ private fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
             EmptyText("GitHub status not loaded yet.")
         } else {
             Text("Configured: ${status.configured}; Connected: ${status.connected}")
+            if (status.reconnectRequired) {
+                Text("Your GitHub authorization expired or was revoked. Reconnect to continue.", color = MaterialTheme.colorScheme.error)
+            }
             status.login?.let { Text("Login: $it") }
             status.scopes?.let { Text("Scopes: $it") }
             status.connectedAt?.let { Text("Connected at: ${Date(it)}") }
@@ -341,10 +450,17 @@ private fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = { viewModel.openGithubOAuth() }) { Text("Connect GitHub") }
+            Button(onClick = { viewModel.openGithubOAuth() }) {
+                Text(if (status?.reconnectRequired == true) "Reconnect GitHub" else "Connect GitHub")
+            }
             Button(onClick = { viewModel.refreshGithub() }) { Text("Refresh") }
             Button(onClick = { viewModel.disconnectGithub() }, enabled = status?.connected == true) { Text("Disconnect") }
         }
+        Text(
+            "The Create screen creates a repository automatically. These fields are for advanced users who want a specific repository.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(state.repoNameInput, viewModel::updateRepoName, label = { Text("Repository name") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(state.repoDescriptionInput, viewModel::updateRepoDescription, label = { Text("Description") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         Button(onClick = { viewModel.createRepository() }, enabled = status?.connected == true && state.repoNameInput.isNotBlank()) {
@@ -368,39 +484,40 @@ private fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
 @Composable
 private fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("Builds", style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(state.buildWorkflowPath, viewModel::updateBuildWorkflowPath, label = { Text("Workflow path") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(state.buildRef, viewModel::updateBuildRef, label = { Text("Ref") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        Text("Build history", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Every APK comes from a real GitHub Actions run. The artifact ID is resolved automatically; no manual ID is needed.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = { viewModel.startBuild() }, enabled = state.selectedProjectName != null) { Text("Start build") }
             Button(onClick = { viewModel.refreshBuilds() }) { Text("Refresh") }
             Button(onClick = { viewModel.pollBuilds() }) { Text("Monitor") }
         }
-        LazyColumn(Modifier.weight(0.35f)) {
-            if (state.builds.isEmpty()) item { EmptyText("No builds yet. Select a project and start a build.") }
+        AppBuildStatusCard(state, viewModel)
+        LazyColumn(Modifier.weight(0.45f)) {
+            if (state.builds.isEmpty()) item { EmptyText("No builds yet. Describe an app on the Create screen and press Build App.") }
             items(state.builds) { build ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(8.dp)) {
-                        Text("${build.id}: ${build.status} ${build.conclusion ?: ""}")
+                        Text("${build.status.uppercase()} ${build.conclusion ?: ""}".trim(), style = MaterialTheme.typography.titleSmall)
+                        Text("${build.progress}% · ${Date(build.createdAt)}", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(
                             progress = build.progress.coerceIn(0, 100) / 100f,
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         )
-                        Text("Progress: ${build.progress}%", style = MaterialTheme.typography.bodySmall)
                         build.error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
-                        if (state.selectedBuildId == build.id) {
-                            Text("Selected for APK delivery", style = MaterialTheme.typography.bodySmall)
-                        }
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = { viewModel.selectBuildForDelivery(build.id) }) { Text("APK") }
+                            if (build.status == "completed" && build.conclusion == "success") {
+                                Button(onClick = { viewModel.downloadApkForBuild(build.id) }) { Text("Download APK") }
+                            }
                             Button(onClick = { viewModel.refreshBuild(build.id) }) { Text("Refresh") }
-                            Button(onClick = { viewModel.retryBuild(build.id) }) { Text("Retry") }
                             Button(onClick = { viewModel.loadBuildLogs(build.id) }) { Text("Logs") }
                         }
                     }
@@ -412,48 +529,17 @@ private fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
                 Text("Failed steps: ${failed.joinToString { "${it.job} / ${it.step}" }}", color = MaterialTheme.colorScheme.error)
             }
         }
-        OutlinedTextField(state.buildLogs, {}, label = { Text("Build logs") }, modifier = Modifier.fillMaxWidth().weight(0.2f), readOnly = true)
-        Text("APK delivery", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-        Text(
-            state.selectedBuildId?.let { id ->
-                state.builds.firstOrNull { it.id == id }?.let { build ->
-                    "Build ${build.id}: ${build.status} ${build.conclusion ?: ""}"
-                } ?: "Build $id selected"
-            } ?: "No build selected",
-            style = MaterialTheme.typography.bodyMedium,
+        OutlinedTextField(
+            state.buildLogs,
+            {},
+            label = { Text("Build logs") },
+            modifier = Modifier.fillMaxWidth().weight(0.2f),
+            readOnly = true,
         )
-        state.apkDeliveryMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(state.apkArtifactIdInput, viewModel::updateApkArtifactId, label = { Text("Artifact ID") }, modifier = Modifier.width(160.dp))
-            Button(onClick = { viewModel.refreshBuildArtifacts() }, enabled = state.selectedBuildId != null && !state.apkDeliveryLoading) { Text("Load artifacts") }
+        state.apkDownloadUrl?.let { url ->
+            Text("APK link: $url", style = MaterialTheme.typography.bodySmall)
         }
-        LazyColumn(Modifier.weight(0.15f)) {
-            if (state.buildArtifacts.isEmpty()) item { EmptyText("No artifacts loaded.") }
-            items(state.buildArtifacts) { artifact ->
-                TextButton(onClick = { viewModel.selectArtifact(artifact.id) }, enabled = !artifact.expired) {
-                    val selected = state.selectedArtifactId == artifact.id
-                    Text("${if (selected) "✓ " else ""}${ApkDelivery.artifactStatus(artifact)}")
-                }
-            }
-        }
-        val chosenId = state.apkArtifactIdInput.toLongOrNull() ?: state.selectedArtifactId
-        val chosenArtifact = state.buildArtifacts.firstOrNull { it.id == chosenId }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(onClick = { viewModel.createApkDownloadLink() }, enabled = !state.apkDeliveryLoading && chosenArtifact?.expired == false) { Text("Create download link") }
-            Button(onClick = { viewModel.loadApkChecksum() }, enabled = !state.apkDeliveryLoading && chosenArtifact?.expired == false) { Text("Load checksum") }
-            Button(onClick = { viewModel.openApkDownload() }, enabled = state.apkDownloadUrl != null) { Text("Download APK") }
-        }
-        state.apkDownloadUrl?.let { url -> Text("Download URL: $url", style = MaterialTheme.typography.bodySmall) }
-        state.apkDownloadExpiresAt?.let { expires -> Text("Link expires at: ${Date(expires)}", style = MaterialTheme.typography.bodySmall) }
         state.apkChecksum?.let { checksum ->
-            Text("File: ${checksum.filename}", style = MaterialTheme.typography.bodySmall)
-            Text("Size: ${ApkDelivery.formatFileSize(checksum.sizeInBytes)} (${checksum.sizeInBytes} bytes)", style = MaterialTheme.typography.bodySmall)
             Text("SHA-256: ${checksum.sha256}", style = MaterialTheme.typography.bodySmall)
         }
         if (state.apkDeliveryLoading) CircularProgressIndicator(Modifier.padding(top = 8.dp))
@@ -561,7 +647,7 @@ private fun SettingsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiStat
             Text(if (state.webSearch) "Web search: on" else "Web search: off")
         }
         Text("Backend: ${state.backendBaseUrl.ifBlank { "not configured" }}", modifier = Modifier.padding(top = 12.dp))
-        Text("Fallback chain (in order):", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 12.dp))
+        Text("Automatic free-model fallback (in order):", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 12.dp))
         if (state.models.isEmpty()) {
             EmptyText("Model list not loaded yet.")
         } else {

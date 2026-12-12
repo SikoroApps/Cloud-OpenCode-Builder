@@ -67,7 +67,7 @@ class AuthSessionRegressionTest {
             viewModel.state.value.token == "stored-token" && !viewModel.state.value.loading
         }
 
-        compose.onNodeWithText("Home").assertIsDisplayed()
+        compose.onNodeWithText("Create").assertIsDisplayed()
         compose.onNodeWithText("Sign in or create an account").assertDoesNotExist()
     }
 

@@ -17,7 +17,7 @@ export interface ScaffoldResult {
   files: Record<string, string>;
 }
 
-const GRADLE_VERSION = "8.7";
+const GRADLE_VERSION = "8.9";
 const AGP_VERSION = "8.7.3";
 const KOTLIN_VERSION = "2.0.21";
 const COMPILE_SDK = 35;
@@ -168,6 +168,13 @@ export function androidScaffold(input: ScaffoldInput): ScaffoldResult {
       `    id("org.jetbrains.kotlin.android") version "${KOTLIN_VERSION}" apply false`,
       `    id("org.jetbrains.kotlin.plugin.compose") version "${KOTLIN_VERSION}" apply false`,
       "}",
+      "",
+    ].join("\n"),
+    "gradle.properties": [
+      "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8",
+      "android.useAndroidX=true",
+      "android.nonTransitiveRClass=true",
+      "kotlin.code.style=official",
       "",
     ].join("\n"),
     "gradle/wrapper/gradle-wrapper.properties": [

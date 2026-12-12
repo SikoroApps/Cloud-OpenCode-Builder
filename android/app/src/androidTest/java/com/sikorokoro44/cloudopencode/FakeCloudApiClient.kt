@@ -3,6 +3,8 @@ package com.sikorokoro44.cloudopencode
 import com.sikorokoro44.cloudopencode.data.network.AiFilePlanResult
 import com.sikorokoro44.cloudopencode.data.network.ApkChecksum
 import com.sikorokoro44.cloudopencode.data.network.ApkDownloadLink
+import com.sikorokoro44.cloudopencode.data.network.AppBuildJob
+import com.sikorokoro44.cloudopencode.data.network.AutoApkDelivery
 import com.sikorokoro44.cloudopencode.data.network.BuildArtifact
 import com.sikorokoro44.cloudopencode.data.network.BuildLogSummary
 import com.sikorokoro44.cloudopencode.data.network.ChatMessageDto
@@ -34,6 +36,11 @@ class FakeCloudApiClient : CloudApiClient {
     var loginCalls = 0
     var registerCalls = 0
     var disconnectCalls = 0
+    var githubConnected = false
+    var appJob: AppBuildJob? = null
+    var task: CloudTask? = null
+    var autoApkDelivery: AutoApkDelivery? = null
+    var refreshedBuild: ProjectBuild? = null
 
     override fun baseUrl() = "https://cloud.example.invalid"
     override fun allowedHosts() = emptySet<String>()
@@ -69,7 +76,22 @@ class FakeCloudApiClient : CloudApiClient {
 
     override fun logout(token: String) = Result.success(Unit)
     override fun history(token: String, sessionKey: String) = Result.success(emptyList<ChatMessageDto>())
-    override fun githubStatus(token: String) = Result.success(GithubStatus(true, false, null, null, null))
+    override fun githubStatus(token: String) = Result.success(
+        GithubStatus(
+            configured = true,
+            connected = githubConnected,
+            reconnectRequired = false,
+            login = if (githubConnected) "octocat" else null,
+            scopes = if (githubConnected) "public_repo workflow" else null,
+            connectedAt = if (githubConnected) 1L else null,
+        ),
+    )
+    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?): Result<AppBuildJob> =
+        appJob?.let { Result.success(it) } ?: notConnected()
+
+    override fun getTask(token: String, taskId: String): Result<CloudTask> =
+        task?.let { Result.success(it) } ?: notConnected()
+
     override fun githubDisconnect(token: String): Result<GithubDisconnectResult> {
         disconnectCalls++
         return Result.success(GithubDisconnectResult(true, true))
@@ -96,10 +118,13 @@ class FakeCloudApiClient : CloudApiClient {
     override fun createBuildWorkflow(token: String): Result<ProjectFile> = TODO()
     override fun startBuild(token: String, workflowPath: String, ref: String): Result<ProjectBuild> = TODO()
     override fun build(token: String, buildId: String): Result<ProjectBuild> = TODO()
-    override fun refreshBuild(token: String, buildId: String): Result<ProjectBuild> = TODO()
+    override fun refreshBuild(token: String, buildId: String): Result<ProjectBuild> =
+        refreshedBuild?.let { Result.success(it) } ?: notConnected()
     override fun buildLogs(token: String, buildId: String): Result<BuildLogSummary> = TODO()
     override fun buildArtifacts(token: String, buildId: String): Result<List<BuildArtifact>> = TODO()
     override fun apkDownloadLink(token: String, buildId: String, artifactId: Long): Result<ApkDownloadLink> = TODO()
+    override fun autoApk(token: String, buildId: String): Result<AutoApkDelivery> =
+        autoApkDelivery?.let { Result.success(it) } ?: notConnected()
     override fun apkChecksum(token: String, buildId: String, artifactId: Long): Result<ApkChecksum> = TODO()
     override fun addLauncherIcon(token: String): Result<List<String>> = TODO()
     override fun signedReleaseWorkflow(token: String): Result<ReleaseTemplate> = TODO()

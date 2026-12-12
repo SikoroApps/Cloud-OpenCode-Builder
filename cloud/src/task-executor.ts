@@ -2,6 +2,7 @@ import { runAiFallback } from "./ai.ts";
 import { findProjectById, listProjectFiles, saveProjectFile } from "./db.ts";
 import { validateFileContent, validateFilePath, type AiFilePlanner } from "./files.ts";
 import type { CodingAgent, CodingAgentChange } from "./providers/opencode-agent.ts";
+import type { AppBuildApplier } from "./app-build-applier.ts";
 
 export interface TaskExecutionContext {
   signal: AbortSignal;
@@ -22,6 +23,8 @@ export interface DevelopmentTaskExecutorDeps {
   aiFilePlanner: AiFilePlanner;
   codingAgent?: CodingAgent;
   codingEngine?: CodingEngineMode;
+  /** Commits generated files and dispatches the cloud build through the backend. */
+  appBuildApplier?: AppBuildApplier;
   /** Injectable for tests; production uses the real provider fallback. */
   aiRunner?: typeof runAiFallback;
 }
@@ -46,6 +49,19 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
     async execute(task: any, context: TaskExecutionContext): Promise<TaskExecutionResult> {
       const instruction = String(task.description ?? "").trim();
       if (!instruction) throw new Error("invalid_task_description");
+      const generationInstruction = String(task.kind || "develop") === "build_app"
+        ? [
+            instruction,
+            "",
+            "Implement this as a complete, buildable native Android app in the existing Kotlin/Jetpack Compose scaffold.",
+            "Preserve the Gradle, AndroidManifest and resource files unless the feature needs a change.",
+            "Use only dependencies already declared in app/build.gradle.kts; if a new dependency is required, update that file too.",
+            "Return the full contents of every file you change. Keep the app runnable without a backend unless the request explicitly requires one.",
+          ].join("\n")
+        : instruction;
+      if (String(task.kind || "develop") === "build_app" && !task.projectId) {
+        throw new Error("project_required");
+      }
 
       if (!task.projectId) {
         context.updateProgress(25);
@@ -102,7 +118,7 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
         if (available && deps.codingAgent) {
           try {
             const outcome = await deps.codingAgent.run({
-              instruction,
+              instruction: generationInstruction,
               files: existingFiles,
               signal: context.signal,
             });
@@ -118,7 +134,7 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
 
       if (engine === "ai-file-planner") {
         context.updateProgress(40);
-        const plan = await deps.aiFilePlanner({ instruction, files: existingFiles });
+        const plan = await deps.aiFilePlanner({ instruction: generationInstruction, files: existingFiles });
         model = plan.model;
         const existingPaths = new Set(existingFiles.map((file) => file.path));
         for (const operation of plan.operations) {
@@ -145,7 +161,13 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
         }
       }
 
-      context.updateProgress(95);
+      context.updateProgress(90);
+      let appliedBuild: Awaited<ReturnType<AppBuildApplier>> | null = null;
+      if (String(task.kind || "develop") === "build_app") {
+        if (!deps.appBuildApplier) throw new Error("app_build_applier_unavailable");
+        appliedBuild = await deps.appBuildApplier({ task, changedFiles: applied, engine, model });
+      }
+      context.updateProgress(appliedBuild ? 100 : 95);
       return {
         result: JSON.stringify({
           engine,
@@ -153,9 +175,15 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
           changedFiles: applied,
           rejectedFiles: rejected,
           fallbackReason,
-          summary: applied.length
-            ? `${engine} updated ${applied.length} file(s)`
-            : `${engine} produced no file changes`,
+          buildId: appliedBuild?.buildId ?? null,
+          runId: appliedBuild?.runId ?? null,
+          runUrl: appliedBuild?.runUrl ?? null,
+          buildStatus: appliedBuild?.status ?? null,
+          summary: appliedBuild
+            ? `${engine} updated ${applied.length} file(s) and dispatched build ${appliedBuild.buildId}`
+            : applied.length
+              ? `${engine} updated ${applied.length} file(s)`
+              : `${engine} produced no file changes`,
         }),
       };
     },

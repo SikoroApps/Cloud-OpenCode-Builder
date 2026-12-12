@@ -122,6 +122,7 @@ function initializeSchema(database: SyncDatabase): void {
       run_url TEXT,
       logs_url TEXT,
       error TEXT,
+      task_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -166,6 +167,11 @@ function initializeSchema(database: SyncDatabase): void {
       progress INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
       result TEXT,
+      callback_url TEXT,
+      callback_token TEXT,
+      callback_expires_at INTEGER,
+      build_id TEXT,
+      applied_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -186,7 +192,13 @@ function initializeSchema(database: SyncDatabase): void {
     progress: "INTEGER NOT NULL DEFAULT 0",
     last_error: "TEXT",
     result: "TEXT",
+    callback_url: "TEXT",
+    callback_token: "TEXT",
+    callback_expires_at: "INTEGER",
+    build_id: "TEXT",
+    applied_at: "INTEGER",
   });
+  ensureColumns(database, "project_builds", { task_id: "TEXT" });
   database.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
 }
 
@@ -499,12 +511,13 @@ export function saveBuild(input: {
   runUrl: string | null;
   logsUrl: string | null;
   error: string | null;
+  taskId?: string | null;
   now: number;
 }): void {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
     `INSERT INTO project_builds
-      (id, project_id, status, conclusion, progress, workflow_path, ref, run_id, run_url, logs_url, error, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, project_id, status, conclusion, progress, workflow_path, ref, run_id, run_url, logs_url, error, task_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.projectId,
@@ -517,6 +530,7 @@ export function saveBuild(input: {
     input.runUrl,
     input.logsUrl,
     input.error,
+    input.taskId ?? null,
     input.now,
     input.now,
   );
@@ -526,7 +540,7 @@ export function findBuild(buildId: string): any | undefined {
   return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
     .prepare(
       `SELECT id, project_id AS projectId, status, conclusion, progress, workflow_path AS workflowPath,
-              ref, run_id AS runId, run_url AS runUrl, logs_url AS logsUrl, error,
+              ref, run_id AS runId, run_url AS runUrl, logs_url AS logsUrl, error, task_id AS taskId,
               created_at AS createdAt, updated_at AS updatedAt
        FROM project_builds WHERE id = ?`,
     )
@@ -537,7 +551,7 @@ export function listBuilds(projectId: string, limit = 20): any[] {
   return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
     .prepare(
       `SELECT id, project_id AS projectId, status, conclusion, progress, workflow_path AS workflowPath,
-              ref, run_id AS runId, run_url AS runUrl, logs_url AS logsUrl, error,
+              ref, run_id AS runId, run_url AS runUrl, logs_url AS logsUrl, error, task_id AS taskId,
               created_at AS createdAt, updated_at AS updatedAt
        FROM project_builds WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`,
     )
@@ -687,6 +701,8 @@ const CLOUD_TASK_COLUMNS = `id, user_id AS userId, project_id AS projectId, desc
        lease_owner AS leaseOwner, lease_expires_at AS leaseExpiresAt, heartbeat_at AS heartbeatAt,
        started_at AS startedAt, finished_at AS finishedAt, cancel_requested AS cancelRequested,
        progress, last_error AS lastError, result,
+       callback_url AS callbackUrl, callback_token AS callbackToken,
+       callback_expires_at AS callbackExpiresAt, build_id AS buildId, applied_at AS appliedAt,
        created_at AS createdAt, updated_at AS updatedAt`;
 
 export function insertCloudTask(input: {
@@ -698,10 +714,15 @@ export function insertCloudTask(input: {
   now: number;
   kind?: string;
   maxAttempts?: number;
+  callbackUrl?: string | null;
+  callbackToken?: string | null;
+  callbackExpiresAt?: number | null;
 }): void {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
-    `INSERT INTO cloud_tasks (id, user_id, project_id, description, status, kind, max_attempts, next_attempt_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cloud_tasks
+      (id, user_id, project_id, description, status, kind, max_attempts, next_attempt_at,
+       callback_url, callback_token, callback_expires_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.userId,
@@ -711,6 +732,9 @@ export function insertCloudTask(input: {
     input.kind || "develop",
     Math.max(1, Math.min(Number(input.maxAttempts ?? 3), 10)),
     input.now,
+    input.callbackUrl ?? null,
+    input.callbackToken ?? null,
+    input.callbackExpiresAt ?? null,
     input.now,
     input.now,
   );
@@ -809,6 +833,15 @@ export function completeCloudTask(taskId: string, workerId: string, result: stri
     )
     .run(result, now, now, now, taskId, workerId);
   return Number(outcome.changes) > 0;
+}
+
+/** Records the durable build created for an app-builder task. */
+export function markCloudTaskApplied(taskId: string, buildId: string, now: number): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `UPDATE cloud_tasks SET build_id = ?, applied_at = ?, updated_at = ? WHERE id = ?`,
+    )
+    .run(buildId, now, now, taskId);
 }
 
 export function requeueCloudTask(taskId: string, workerId: string, error: string, now: number, nextAttemptAt: number): boolean {
