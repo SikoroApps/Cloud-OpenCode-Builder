@@ -318,6 +318,24 @@ need the account credentials listed in that document. No paid resource is create
 - The production-shaped `cloud-opencode:phase11` image built locally and its `/health` endpoint
   returned `{"status":"ok"}` with the worker disabled and SQLite configured.
 
+### Phase 12 Render deployment fix (2026-12-12)
+
+- `CLOUD_BASE_URL` and `GITHUB_OAUTH_REDIRECT_URI` are now derived from Render's
+  `RENDER_EXTERNAL_URL`, and `render.yaml` asks Render to generate
+  `GITHUB_TOKEN_ENCRYPTION_KEY`. A normal `*.onrender.com` service no longer fails because an
+  operator forgot one of those values or pasted a mismatched callback.
+- Turso configuration is validated before startup: remote URLs need a token, loopback hosts are
+  rejected in production, and malformed URLs fail with a named error. The server opens the database
+  and applies the schema before listening, so a bad Turso URL or token fails the deploy instead of
+  leaving a healthy-looking service with broken requests.
+- Local evidence: 167 tests, 165 pass, 2 skipped; Docker image builds; a container smoke
+  test with a Render-style external URL returned `/health` 200 against local SQLite. CI on the fix passed `Cloud Backend CI`
+  ([48949795810](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795810)),
+  `Android CI` ([48949795787](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795787))
+  and `Dependency audit` ([48949795825](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48949795825)).
+  The Render service itself is **not live**: it needs a Render account, a Turso database and the
+  GitHub OAuth secrets listed in [`docs/RENDER_DEPLOYMENT.md`](docs/RENDER_DEPLOYMENT.md).
+
 ### Before downloading for production use
 
 Do not distribute the current APK as a production release yet. The debug APK is test-only, and the
