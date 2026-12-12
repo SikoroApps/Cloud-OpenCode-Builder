@@ -370,7 +370,7 @@ quotes are in [`FREE_TIER_ARCHITECTURE.md`](FREE_TIER_ARCHITECTURE.md).
 | Render Free blueprint | **IMPLEMENTED** (not deployed) | `plan: free`, no disk, `CLOUD_WORKER_ENABLED=0`, `CLOUD_REQUIRE_DURABLE_DB=1`, Turso and dispatch secrets unset. |
 | Immediate worker dispatch | **IMPLEMENTED** (not live) | `cloud/src/dispatch.ts` sends `repository_dispatch` after task create/retry; failures are logged and the 5-minute schedule is the fallback. |
 | Turso CI integration | **VERIFIED** | `Cloud Backend CI` has a `turso-integration` job that downloads pinned `turso`/`sqld` binaries with SHA-256 checks, starts `turso dev`, and runs the durability test. Run `48901498335` passed 2/2. |
-| Full backend suite | **TESTED** | 158 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
+| Full backend suite | **TESTED** | 159 passed, 2 skipped (Turso tests without a server), 0 failed. `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities. |
 | Production image + Turso | **TESTED** | The image built with `npm ci --omit=dev`, served `/health` 200 against Turso, kept a task across a container replacement, and a one-off worker container ran OpenCode to create `container.txt` with the exact content. |
 | GitHub Actions CI | **VERIFIED** | `Cloud Backend CI` run [48901498335](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335) succeeded: Turso job 2/2, backend 158 pass/2 skipped/0 fail. `Android CI` run [48901498338](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338) succeeded, including the emulator app-launch smoke test. |
 

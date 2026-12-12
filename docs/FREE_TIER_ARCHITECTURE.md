@@ -258,7 +258,7 @@ healthy until `/health` is 200 and the worker summary shows a real task.
 
 All commands were run on the implementation branch.
 
-1. Full backend suite: `158` pass, `2` skipped (the Turso tests skip when no
+1. Full backend suite: `159` pass, `2` skipped (the Turso tests skip when no
    local Turso server is configured), `0` fail.
 2. Turso integration test against a real local `turso dev` server:
    `tests/turso-db.test.ts` — `2` pass, `0` fail. It covers schema creation,
@@ -281,7 +281,7 @@ All commands were run on the implementation branch.
 7. GitHub Actions `Cloud Backend CI` run
    [`48901498335`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498335)
    succeeded. The `turso-integration` job ran 2/2 tests against a real `turso dev`
-   server; the `test` job ran 158 pass, 2 skipped, 0 fail.
+   server; the `test` job ran 159 pass, 2 skipped, 0 fail.
 8. GitHub Actions `Android CI` run
    [`48901498338`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48901498338)
    succeeded, including the `verify` job, the HTTPS backend integration job and
@@ -317,6 +317,8 @@ All commands were run on the implementation branch.
    integration test and the emulator smoke test; `Dependency audit` run
    [`48910455559`](https://github.com/SikoroApps/Cloud-OpenCode-Builder/actions/runs/48910455559)
    passed.
+13. The production-shaped `cloud-opencode:phase11` image built locally and its
+   `/health` endpoint returned `{"status":"ok"}` with the worker disabled.
 
 Not yet verified: Render deployment, GitHub Actions worker run on GitHub,
 production APK download and signature, and physical-device installation. Those
