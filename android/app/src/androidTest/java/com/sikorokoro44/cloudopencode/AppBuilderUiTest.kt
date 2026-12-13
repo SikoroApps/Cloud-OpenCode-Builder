@@ -41,6 +41,7 @@ class AppBuilderUiTest {
         tokenStore.save("stored-token")
         settings = AppSettings(context)
         settings.onboardingComplete = true
+        settings.selectedTab = 1
     }
 
     @After

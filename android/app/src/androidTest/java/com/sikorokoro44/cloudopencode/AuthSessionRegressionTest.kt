@@ -3,6 +3,7 @@ package com.sikorokoro44.cloudopencode
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,7 +54,7 @@ class AuthSessionRegressionTest {
         assertEquals("stored-token", viewModel.state.value.token)
         assertEquals("user@example.com", viewModel.state.value.email)
         assertEquals(listOf("stored-token"), client.readinessTokens)
-        assertEquals("github not connected", viewModel.state.value.message?.text)
+        assertEquals(false, viewModel.state.value.githubStatus?.connected)
     }
 
     @Test
@@ -67,7 +68,7 @@ class AuthSessionRegressionTest {
             viewModel.state.value.token == "stored-token" && !viewModel.state.value.loading
         }
 
-        compose.onNodeWithText("Create").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open menu").assertIsDisplayed()
         compose.onNodeWithText("Sign in or create an account").assertDoesNotExist()
     }
 

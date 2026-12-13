@@ -3,6 +3,8 @@ package com.sikorokoro44.cloudopencode.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sikorokoro44.cloudopencode.data.network.ApkChecksum
@@ -10,18 +12,26 @@ import com.sikorokoro44.cloudopencode.data.network.ApkDownloadLink
 import com.sikorokoro44.cloudopencode.data.network.AutoApkDelivery
 import com.sikorokoro44.cloudopencode.data.network.BuildArtifact
 import com.sikorokoro44.cloudopencode.data.network.BuildLogSummary
+import com.sikorokoro44.cloudopencode.data.network.ChatAttachmentDto
+import com.sikorokoro44.cloudopencode.data.network.ChatMessageDto
+import com.sikorokoro44.cloudopencode.data.network.ChatStreamEvent
+import com.sikorokoro44.cloudopencode.data.network.ChatStreamHandle
 import com.sikorokoro44.cloudopencode.data.network.CloudApiClient
 import com.sikorokoro44.cloudopencode.data.network.CloudChatResponse
 import com.sikorokoro44.cloudopencode.data.network.CloudImage
 import com.sikorokoro44.cloudopencode.data.network.CloudTask
 import com.sikorokoro44.cloudopencode.data.network.ConfigReadiness
+import com.sikorokoro44.cloudopencode.data.network.ConversationDto
+import com.sikorokoro44.cloudopencode.data.network.ConversationSummaryDto
 import com.sikorokoro44.cloudopencode.data.network.GithubRepository
 import com.sikorokoro44.cloudopencode.data.network.GithubStatus
 import com.sikorokoro44.cloudopencode.data.network.ProjectBuild
 import com.sikorokoro44.cloudopencode.data.network.ProjectCommit
 import com.sikorokoro44.cloudopencode.data.network.ProjectFile
+import com.sikorokoro44.cloudopencode.data.network.UserSettingsDto
 import com.sikorokoro44.cloudopencode.data.network.WebSearchResponse
 import com.sikorokoro44.cloudopencode.security.EncryptedTokenStore
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,8 +40,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-data class ChatMessageUi(val role: String, val content: String, val model: String? = null)
+data class ChatMessageUi(
+    val id: Long = 0,
+    val role: String,
+    val content: String,
+    val model: String? = null,
+    val attachments: List<String> = emptyList(),
+    val createdAt: Long = 0,
+    val pending: Boolean = false,
+)
+
+data class PendingAttachment(
+    val name: String,
+    val type: String,
+    val content: String? = null,
+    val imageId: String? = null,
+    val analysis: String? = null,
+)
 
 data class CloudUiState(
     val token: String? = null,
@@ -39,6 +66,7 @@ data class CloudUiState(
     val loading: Boolean = false,
     val message: UiMessage? = null,
     val canRetry: Boolean = false,
+    val sessionChecking: Boolean = false,
     val onboardingComplete: Boolean = false,
     val selectedTab: Int = 0,
     val themeMode: String = "system",
@@ -50,6 +78,17 @@ data class CloudUiState(
     val chatMessages: List<ChatMessageUi> = emptyList(),
     val chatModel: String? = null,
     val chatAttempts: List<String> = emptyList(),
+    val conversations: List<ConversationSummaryDto> = emptyList(),
+    val currentConversation: ConversationDto? = null,
+    val conversationSearch: String = "",
+    val selectedModel: String? = null,
+    val customInstructions: String = "",
+    val attachments: List<PendingAttachment> = emptyList(),
+    val streaming: Boolean = false,
+    val streamingContent: String = "",
+    val streamingRequestId: String? = null,
+    val buildMode: Boolean = false,
+    val projects: List<com.sikorokoro44.cloudopencode.data.network.GithubProject> = emptyList(),
     val webSearch: Boolean = false,
     val lastSearch: WebSearchResponse? = null,
     val githubStatus: GithubStatus? = null,
@@ -103,6 +142,8 @@ class CloudOpenCodeViewModel(
     private var lastFailedAction: (() -> Unit)? = null
     private var buildPollJob: Job? = null
     private var appPollJob: Job? = null
+    private var streamHandle: ChatStreamHandle? = null
+    private var settingsLoaded = false
 
     init {
         _state.update {
@@ -117,8 +158,41 @@ class CloudOpenCodeViewModel(
         }
         val stored = tokenStore.load()
         if (!stored.isNullOrBlank()) {
-            _state.update { it.copy(token = stored) }
-            refreshAll(stored)
+            _state.update { it.copy(token = stored, sessionChecking = true) }
+            viewModelScope.launch(Dispatchers.IO) { verifyStoredSession(stored) }
+        }
+    }
+
+    fun retrySessionCheck() {
+        val token = tokenStore.load() ?: _state.value.token
+        if (token.isNullOrBlank()) {
+            clearSession()
+            return
+        }
+        _state.update { it.copy(sessionChecking = true, message = null, canRetry = false) }
+        viewModelScope.launch(Dispatchers.IO) { verifyStoredSession(token) }
+    }
+
+    private suspend fun verifyStoredSession(token: String) {
+        client.me(token).onSuccess { user ->
+            _state.update { it.copy(email = user.email, sessionChecking = false) }
+            refreshAll(token)
+        }.onFailure { error ->
+            if (UserFacingErrors.isUnauthorized(error)) {
+                tokenStore.clear()
+                clearSession()
+                _state.update {
+                    it.copy(sessionChecking = false, message = UiMessage("Your session expired. Sign in again.", MessageSeverity.Error))
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        sessionChecking = false,
+                        canRetry = true,
+                        message = UiMessage(UserFacingErrors.describe(error, "Could not verify your session"), MessageSeverity.Error),
+                    )
+                }
+            }
         }
     }
 
@@ -147,11 +221,13 @@ class CloudOpenCodeViewModel(
         _state.update { it.copy(selectedTab = selected) }
         when (selected) {
             TAB_GITHUB -> refreshGithub()
-            TAB_BUILDS -> {
+            TAB_BUILDS, TAB_APK -> {
                 refreshBuilds()
                 pollBuilds()
             }
             TAB_CHAT -> if (_state.value.chatMessages.isEmpty()) refreshChatHistory()
+            TAB_PROJECTS -> refreshProjects()
+            TAB_SEARCH -> loadConversations(_state.value.conversationSearch)
             else -> Unit
         }
     }
@@ -160,10 +236,11 @@ class CloudOpenCodeViewModel(
         val mode = if (value in setOf("light", "dark", "system")) value else "system"
         settings.themeMode = mode
         _state.update { it.copy(themeMode = mode) }
+        val token = _state.value.token
+        if (token != null) viewModelScope.launch(Dispatchers.IO) { persistSettings(token) }
     }
 
     fun clearMessage() = dismissMessage()
-    fun updateChatInput(value: String) = _state.update { it.copy(chatInput = value) }
     fun updateAppPrompt(value: String) = _state.update { it.copy(appPrompt = value) }
     fun updateAppName(value: String) = _state.update { it.copy(appNameInput = value) }
     fun updatePackageName(value: String) = _state.update { it.copy(packageNameInput = value) }
@@ -179,6 +256,8 @@ class CloudOpenCodeViewModel(
     fun updateWebSearch(value: Boolean) {
         settings.webSearch = value
         _state.update { it.copy(webSearch = value) }
+        val token = _state.value.token
+        if (token != null) viewModelScope.launch(Dispatchers.IO) { persistSettings(token) }
     }
 
     private fun succeed(text: String) {
@@ -212,16 +291,27 @@ class CloudOpenCodeViewModel(
     }
 
     private fun clearSession() {
+        tokenStore.clear()
         buildPollJob?.cancel()
         appPollJob?.cancel()
+        streamHandle?.cancel()
+        streamHandle = null
         lastFailedAction = null
         _state.update {
             it.copy(
                 canRetry = false,
+                sessionChecking = false,
                 token = null,
                 email = null,
                 loading = false,
                 chatMessages = emptyList(),
+                conversations = emptyList(),
+                currentConversation = null,
+                streaming = false,
+                streamingContent = "",
+                streamingRequestId = null,
+                attachments = emptyList(),
+                projects = emptyList(),
                 githubStatus = null,
                 repositories = emptyList(),
                 selectedProjectName = null,
@@ -286,6 +376,9 @@ class CloudOpenCodeViewModel(
                 .onFailure { error -> report("Model list unavailable", error, changeLoading = false) }
             client.configReadiness(token).onSuccess { readiness -> _state.update { it.copy(readiness = readiness) } }
                 .onFailure { error -> report("Configuration status unavailable", error, changeLoading = false) }
+            fetchSettings(token)
+            fetchConversations(token, _state.value.conversationSearch)
+            fetchProjects(token)
             fetchHistory(token, _state.value.chatSessionKey)
             fetchGithub(token)
             fetchFiles(token)
@@ -298,72 +391,638 @@ class CloudOpenCodeViewModel(
         }
     }
 
-    // ---- Chat ----------------------------------------------------------------------------
+    // ---- Chat, conversations, settings and projects -------------------------------------
+
+    private fun ChatMessageDto.toUi(): ChatMessageUi = ChatMessageUi(
+        id = id,
+        role = role,
+        content = content,
+        model = model,
+        attachments = attachments.map { it.name },
+        createdAt = createdAt,
+    )
+
+    private fun summaryToConversation(summary: ConversationSummaryDto): ConversationDto = ConversationDto(
+        id = summary.id,
+        title = summary.title,
+        projectId = summary.projectId,
+        model = summary.model,
+        customInstructions = summary.customInstructions,
+        pinned = summary.pinned,
+        messageCount = summary.messageCount,
+        createdAt = summary.createdAt,
+        updatedAt = summary.updatedAt,
+        lastMessageAt = summary.lastMessageAt,
+        messages = emptyList(),
+    )
 
     fun switchChatSession(value: String) {
         val key = value.trim().ifBlank { "default" }
-        settings.saveChatSessionKey(key)
-        _state.update {
-            it.copy(chatSessionKey = key, chatMessages = emptyList(), chatModel = null, chatAttempts = emptyList())
+        if (key == "default") {
+            settings.saveChatSessionKey(key)
+            _state.update { it.copy(chatSessionKey = key, chatMessages = emptyList(), currentConversation = null) }
+            refreshChatHistory()
+        } else {
+            selectConversation(key)
         }
-        refreshChatHistory()
     }
 
     fun newChat() {
-        switchChatSession("chat-${System.currentTimeMillis()}")
-        inform("New conversation started")
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val model = _state.value.selectedModel
+            val instructions = _state.value.customInstructions.ifBlank { null }
+            client.createConversation(token, model = model, customInstructions = instructions)
+                .onSuccess { summary ->
+                    settings.saveChatSessionKey(summary.id)
+                    _state.update {
+                        it.copy(
+                            chatSessionKey = summary.id,
+                            currentConversation = summaryToConversation(summary),
+                            chatMessages = emptyList(),
+                            chatInput = "",
+                            attachments = emptyList(),
+                            streaming = false,
+                            streamingContent = "",
+                            streamingRequestId = null,
+                            chatModel = summary.model,
+                        )
+                    }
+                    fetchConversations(token, _state.value.conversationSearch)
+                    inform("New conversation started")
+                }
+                .onFailure {
+                    val localId = "chat-${System.currentTimeMillis()}"
+                    settings.saveChatSessionKey(localId)
+                    _state.update {
+                        it.copy(
+                            chatSessionKey = localId,
+                            currentConversation = null,
+                            chatMessages = emptyList(),
+                            chatInput = "",
+                            attachments = emptyList(),
+                            streaming = false,
+                            streamingContent = "",
+                        )
+                    }
+                    inform("New conversation started")
+                }
+        }
+    }
+
+    fun selectConversation(conversationId: String) {
+        if (conversationId.isBlank()) return
+        settings.saveChatSessionKey(conversationId)
+        _state.update {
+            it.copy(
+                chatSessionKey = conversationId,
+                chatMessages = emptyList(),
+                currentConversation = null,
+                streaming = false,
+                streamingContent = "",
+                streamingRequestId = null,
+            )
+        }
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            client.getConversation(token, conversationId).onSuccess { conversation ->
+                _state.update {
+                    it.copy(
+                        currentConversation = conversation,
+                        chatMessages = conversation.messages.map { message -> message.toUi() },
+                        chatModel = conversation.model,
+                        selectedModel = conversation.model ?: it.selectedModel,
+                        customInstructions = conversation.customInstructions ?: it.customInstructions,
+                    )
+                }
+            }.onFailure {
+                fetchHistory(token, conversationId)
+            }
+        }
     }
 
     fun refreshChatHistory() {
         val token = _state.value.token ?: return
-        viewModelScope.launch(Dispatchers.IO) { fetchHistory(token, _state.value.chatSessionKey) }
+        val conversationId = _state.value.chatSessionKey
+        viewModelScope.launch(Dispatchers.IO) { fetchHistory(token, conversationId) }
     }
 
     private suspend fun fetchHistory(token: String, sessionKey: String) {
         client.history(token, sessionKey).onSuccess { history ->
             _state.update {
-                it.copy(chatMessages = history.map { message -> ChatMessageUi(message.role, message.content, message.model) })
+                it.copy(chatMessages = history.map { message -> message.toUi() })
             }
         }.onFailure { error -> report("Chat history unavailable", error, changeLoading = false) }
     }
 
+    fun updateConversationSearch(value: String) {
+        _state.update { it.copy(conversationSearch = value) }
+    }
+
+    fun loadConversations(query: String = _state.value.conversationSearch) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) { fetchConversations(token, query) }
+    }
+
+    private suspend fun fetchConversations(token: String, query: String) {
+        client.listConversations(token, query).onSuccess { conversations ->
+            _state.update { it.copy(conversations = conversations) }
+        }.onFailure { error -> report("Conversation list unavailable", error, changeLoading = false) }
+    }
+
+    fun renameConversation(conversationId: String, title: String) {
+        val token = _state.value.token ?: return
+        if (title.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            client.updateConversation(token, conversationId, title = title.trim()).onSuccess { summary ->
+                _state.update {
+                    it.copy(
+                        conversations = it.conversations.map { item -> if (item.id == summary.id) summary else item },
+                        currentConversation = if (it.currentConversation?.id == summary.id) {
+                            it.currentConversation.copy(title = summary.title)
+                        } else it.currentConversation,
+                    )
+                }
+                succeed("Conversation renamed")
+            }.onFailure { error -> report("Rename failed", error) }
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            client.deleteConversation(token, conversationId).onSuccess {
+                val wasCurrent = _state.value.chatSessionKey == conversationId
+                _state.update {
+                    it.copy(conversations = it.conversations.filterNot { item -> item.id == conversationId })
+                }
+                if (wasCurrent) newChat()
+                succeed("Conversation deleted")
+            }.onFailure { error -> report("Delete failed", error) }
+        }
+    }
+
+    fun exportConversation(conversationId: String = _state.value.chatSessionKey) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            client.exportConversation(token, conversationId).onSuccess { text ->
+                withContext(Dispatchers.Main) {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Cloud OpenCode conversation")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Export conversation").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            }.onFailure { error -> report("Export failed", error) }
+        }
+    }
+
+    fun updateCustomInstructions(value: String) {
+        _state.update { it.copy(customInstructions = value) }
+    }
+
+    fun saveCustomInstructions() {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            persistSettings(token)
+            succeed("Custom instructions saved")
+        }
+    }
+
+    fun setSelectedModel(model: String?) {
+        _state.update { it.copy(selectedModel = model) }
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) { persistSettings(token) }
+    }
+
+    private suspend fun persistSettings(token: String) {
+        val current = _state.value
+        client.saveSettings(
+            token = token,
+            defaultModel = current.selectedModel,
+            customInstructions = current.customInstructions.ifBlank { null },
+            theme = current.themeMode,
+            webSearch = current.webSearch,
+        ).onFailure { error -> report("Settings could not be saved", error, changeLoading = false) }
+    }
+
+    private suspend fun fetchSettings(token: String) {
+        client.getSettings(token).onSuccess { remote ->
+            settingsLoaded = true
+            if (remote.theme in setOf("light", "dark", "system")) settings.themeMode = remote.theme
+            _state.update {
+                it.copy(
+                    selectedModel = remote.defaultModel,
+                    customInstructions = remote.customInstructions.orEmpty(),
+                    themeMode = if (remote.theme in setOf("light", "dark", "system")) remote.theme else it.themeMode,
+                    webSearch = remote.webSearch,
+                )
+            }
+        }.onFailure {
+            // Settings are an enhancement; a missing row must not block chat.
+        }
+    }
+
+    fun refreshProjects() {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) { fetchProjects(token) }
+    }
+
+    private suspend fun fetchProjects(token: String) {
+        client.listProjects(token).onSuccess { projects -> _state.update { it.copy(projects = projects) } }
+            .onFailure { error -> report("Project list unavailable", error, changeLoading = false) }
+    }
+
+    fun setBuildMode(value: Boolean) {
+        _state.update { it.copy(buildMode = value) }
+    }
+
+    fun updateChatInput(value: String) = _state.update { it.copy(chatInput = value) }
+
     fun sendChat() {
         val token = _state.value.token ?: return
+        if (_state.value.streaming) return
         val content = _state.value.chatInput.trim()
         if (content.isBlank()) {
             _state.update { it.copy(message = UiMessage("Enter a message first", MessageSeverity.Error)) }
             return
         }
-        sendChatMessage(token, _state.value.chatSessionKey, content, _state.value.webSearch)
+        val wantsBuild = _state.value.buildMode || ChatIntent.looksLikeBuildRequest(content)
+        if (wantsBuild) {
+            if (_state.value.githubStatus?.connected == true) {
+                startAppBuildFromChat(token, content)
+            } else {
+                _state.update {
+                    it.copy(
+                        message = UiMessage("Connect GitHub first. The generated app is committed to your repository.", MessageSeverity.Error),
+                        selectedTab = TAB_GITHUB,
+                    )
+                }
+                refreshGithub()
+            }
+            return
+        }
+        val conversationId = _state.value.chatSessionKey.ifBlank { "chat-${System.currentTimeMillis()}" }
+        val attachments = _state.value.attachments
+        val model = _state.value.selectedModel
+        val instructions = _state.value.customInstructions.ifBlank { null }
+        val web = _state.value.webSearch
+        val optimistic = ChatMessageUi(
+            role = "user",
+            content = content,
+            attachments = attachments.map { it.name },
+            createdAt = System.currentTimeMillis(),
+            pending = true,
+        )
+        _state.update {
+            it.copy(
+                chatSessionKey = conversationId,
+                chatInput = "",
+                attachments = emptyList(),
+                chatMessages = it.chatMessages + optimistic,
+                streaming = true,
+                streamingContent = "",
+                streamingRequestId = null,
+                lastSearch = null,
+                message = null,
+                chatAttempts = emptyList(),
+            )
+        }
+        settings.saveChatSessionKey(conversationId)
+        val dtoAttachments = attachments.map {
+            ChatAttachmentDto(name = it.name, type = it.type, content = it.content, imageId = it.imageId, analysis = it.analysis)
+        }
+        client.streamChat(
+            token = token,
+            conversationId = conversationId,
+            content = content,
+            webSearch = web,
+            model = model,
+            customInstructions = instructions,
+            attachments = dtoAttachments,
+            projectId = _state.value.currentConversation?.projectId,
+        ) { event -> handleStreamEvent(conversationId, event) }
+            .onSuccess { handle -> streamHandle = handle }
+            .onFailure { error ->
+                _state.update {
+                    it.copy(
+                        streaming = false,
+                        streamingContent = "",
+                        chatInput = content,
+                        attachments = attachments,
+                        chatMessages = it.chatMessages.filterNot { message -> message.pending },
+                    )
+                }
+                report("Chat failed", error, retry = { sendChat() })
+            }
     }
 
-    private fun sendChatMessage(token: String, sessionKey: String, content: String, webSearch: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(loading = true, message = null) }
-            client.sendChat(token, sessionKey, content, webSearch).onSuccess { response: CloudChatResponse ->
-                val currentSession = _state.value.chatSessionKey
-                if (currentSession != sessionKey) return@onSuccess
-                val messages = _state.value.chatMessages.toMutableList()
-                response.userMessage?.let { messages.add(ChatMessageUi(it.role, it.content, it.model)) }
-                response.assistantMessage?.let { messages.add(ChatMessageUi(it.role, it.content, it.model)) }
+    private fun handleStreamEvent(conversationId: String, event: ChatStreamEvent) {
+        when (event.type) {
+            "meta" -> {
+                val current = _state.value
+                if (current.chatSessionKey != conversationId) return
+                val userMessage = event.userMessage
+                val messages = if (userMessage != null) {
+                    current.chatMessages.map { message ->
+                        if (message.pending && message.role == "user") userMessage.toUi() else message
+                    }
+                } else current.chatMessages
                 _state.update {
                     it.copy(
                         chatMessages = messages,
-                        chatInput = "",
-                        chatModel = response.ai?.model ?: response.assistantMessage?.model,
-                        chatAttempts = response.ai?.attempts?.map { attempt -> "${attempt.model}: ${attempt.finishReason}" } ?: emptyList(),
-                        lastSearch = response.webSearch,
-                        loading = false,
+                        streamingRequestId = event.requestId,
+                        lastSearch = event.webSearch ?: it.lastSearch,
                     )
                 }
-                succeed("Response received")
+            }
+            "delta" -> {
+                val current = _state.value
+                if (current.chatSessionKey != conversationId) return
+                _state.update { it.copy(streamingContent = it.streamingContent + (event.content ?: "")) }
+            }
+            "done" -> {
+                val current = _state.value
+                if (current.chatSessionKey != conversationId) return
+                val assistant = event.assistantMessage?.toUi()
+                    ?: ChatMessageUi(role = "assistant", content = current.streamingContent, model = event.model)
+                _state.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + assistant,
+                        streaming = false,
+                        streamingContent = "",
+                        streamingRequestId = null,
+                        chatModel = event.model ?: assistant.model,
+                        chatAttempts = emptyList(),
+                    )
+                }
+                streamHandle = null
+                val token = _state.value.token
+                if (token != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        fetchConversations(token, _state.value.conversationSearch)
+                        fetchHistory(token, conversationId)
+                    }
+                }
+            }
+            "error" -> {
+                val current = _state.value
+                if (current.chatSessionKey != conversationId) return
+                val partial = current.streamingContent
+                val messages = if (partial.isNotBlank()) {
+                    current.chatMessages + ChatMessageUi(role = "assistant", content = partial, model = event.model)
+                } else current.chatMessages
+                _state.update {
+                    it.copy(
+                        chatMessages = messages,
+                        streaming = false,
+                        streamingContent = "",
+                        streamingRequestId = null,
+                        message = UiMessage(event.message ?: "Chat failed", MessageSeverity.Error),
+                    )
+                }
+                streamHandle = null
+            }
+        }
+    }
+
+    fun stopStreaming() {
+        val handle = streamHandle
+        val requestId = handle?.requestId ?: _state.value.streamingRequestId
+        handle?.cancel()
+        streamHandle = null
+        val token = _state.value.token
+        val conversationId = _state.value.chatSessionKey
+        val partial = _state.value.streamingContent
+        if (partial.isNotBlank()) {
+            _state.update {
+                it.copy(
+                    chatMessages = it.chatMessages + ChatMessageUi(role = "assistant", content = partial, model = it.chatModel),
+                    streamingContent = "",
+                )
+            }
+        }
+        _state.update { it.copy(streaming = false, streamingRequestId = null) }
+        if (token != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (!requestId.isNullOrBlank()) client.stopChat(token, requestId)
+                delay(700)
+                fetchHistory(token, conversationId)
+                fetchConversations(token, _state.value.conversationSearch)
+            }
+        }
+    }
+
+    fun regenerateLast() {
+        val token = _state.value.token ?: return
+        val conversationId = _state.value.chatSessionKey
+        if (_state.value.streaming) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(loading = true, streaming = true, streamingContent = "", message = null) }
+            client.regenerate(
+                token,
+                conversationId,
+                _state.value.selectedModel,
+                _state.value.customInstructions.ifBlank { null },
+                _state.value.webSearch,
+            ).onSuccess { response ->
+                val conversation = response.conversation
+                _state.update {
+                    it.copy(
+                        currentConversation = conversation ?: it.currentConversation,
+                        chatMessages = conversation?.messages?.map { message -> message.toUi() } ?: it.chatMessages,
+                        chatModel = response.assistantMessage?.model ?: it.chatModel,
+                        loading = false,
+                        streaming = false,
+                    )
+                }
+                fetchConversations(token, _state.value.conversationSearch)
             }.onFailure { error ->
-                report("Chat failed", error, retry = { sendChatMessage(token, sessionKey, content, webSearch) })
+                _state.update { it.copy(loading = false, streaming = false) }
+                report("Regenerate failed", error)
+            }
+        }
+    }
+
+    fun editMessage(messageId: Long, content: String) {
+        val token = _state.value.token ?: return
+        val conversationId = _state.value.chatSessionKey
+        if (content.isBlank() || _state.value.streaming) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(loading = true, streaming = true, streamingContent = "", message = null) }
+            client.editMessage(
+                token,
+                conversationId,
+                messageId,
+                content,
+                _state.value.selectedModel,
+                _state.value.customInstructions.ifBlank { null },
+            ).onSuccess { response ->
+                val conversation = response.conversation
+                _state.update {
+                    it.copy(
+                        currentConversation = conversation ?: it.currentConversation,
+                        chatMessages = conversation?.messages?.map { message -> message.toUi() } ?: it.chatMessages,
+                        chatModel = response.assistantMessage?.model ?: it.chatModel,
+                        loading = false,
+                        streaming = false,
+                    )
+                }
+                fetchConversations(token, _state.value.conversationSearch)
+            }.onFailure { error ->
+                _state.update { it.copy(loading = false, streaming = false) }
+                report("Edit and resend failed", error)
+            }
+        }
+    }
+
+    fun attachFile(uri: Uri) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val name = queryDisplayName(uri) ?: "attachment"
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            if (mime.startsWith("image/")) {
+                val bytes = readBytes(uri, 5 * 1024 * 1024) ?: run {
+                    _state.update { it.copy(message = UiMessage("Image is too large (maximum 5 MB)", MessageSeverity.Error)) }
+                    return@launch
+                }
+                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                client.uploadImage(token, name, mime, base64).onSuccess { image ->
+                    client.analyzeImage(token, image.id, "Describe this image in detail so it can be used in an app-building conversation.").onSuccess { analysis ->
+                        _state.update {
+                            it.copy(
+                                attachments = it.attachments + PendingAttachment(
+                                    name = name,
+                                    type = mime,
+                                    imageId = image.id,
+                                    analysis = analysis.content,
+                                ),
+                            )
+                        }
+                    }.onFailure {
+                        _state.update {
+                            it.copy(attachments = it.attachments + PendingAttachment(name = name, type = mime, imageId = image.id))
+                        }
+                    }
+                }.onFailure { error -> report("Image upload failed", error) }
+            } else {
+                val text = readText(uri, 100_000) ?: run {
+                    _state.update { it.copy(message = UiMessage("File is too large (maximum 100 KB of text)", MessageSeverity.Error)) }
+                    return@launch
+                }
+                _state.update { it.copy(attachments = it.attachments + PendingAttachment(name = name, type = mime, content = text)) }
+            }
+        }
+    }
+
+    fun removeAttachment(index: Int) {
+        _state.update {
+            if (index in it.attachments.indices) it.copy(attachments = it.attachments.filterIndexed { i, _ -> i != index }) else it
+        }
+    }
+
+    fun clearAttachments() = _state.update { it.copy(attachments = emptyList()) }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun readBytes(uri: Uri, maxBytes: Int): ByteArray? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) return@use null
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
+    }.getOrNull()
+
+    private fun readText(uri: Uri, maxChars: Int): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val text = input.bufferedReader().use { it.readText() }
+            if (text.length > maxChars) null else text
+        }
+    }.getOrNull()
+
+    private fun startAppBuildFromChat(token: String, prompt: String) {
+        val appName = ChatIntent.appNameFromPrompt(prompt)
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(loading = true, message = UiMessage("Starting the cloud app build…", MessageSeverity.Info)) }
+            val conversation = client.createConversation(
+                token,
+                title = prompt.take(64),
+                model = _state.value.selectedModel,
+                customInstructions = _state.value.customInstructions.ifBlank { null },
+            ).getOrNull()
+            val conversationId = conversation?.id ?: "build-${System.currentTimeMillis()}"
+            val userMessage = ChatMessageUi(role = "user", content = prompt, createdAt = System.currentTimeMillis())
+            _state.update {
+                it.copy(
+                    chatSessionKey = conversationId,
+                    currentConversation = conversation?.let(::summaryToConversation),
+                    chatMessages = it.chatMessages + userMessage,
+                    chatInput = "",
+                    attachments = emptyList(),
+                    loading = false,
+                    streaming = false,
+                )
+            }
+            settings.saveChatSessionKey(conversationId)
+            client.createAppBuildJob(token, prompt, appName, "").onSuccess { job ->
+                client.updateConversation(token, conversationId, projectId = job.project.id)
+                val assistant = ChatMessageUi(
+                    role = "assistant",
+                    content = "I started building **${job.appName}**. The cloud worker will generate the project, commit it to `${job.project.repoFullName}`, run the GitHub Actions build, and attach the APK here when it is ready. You can close the app; the build continues on the server.",
+                    model = "cloud-builder",
+                )
+                _state.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + assistant,
+                        appTask = job.task,
+                        appBuild = null,
+                        appApk = null,
+                        appBuildPolling = true,
+                        appBuildError = null,
+                        selectedProjectName = job.project.repoFullName,
+                        message = UiMessage("Build queued. Progress will appear here and on the Build History screen.", MessageSeverity.Info),
+                    )
+                }
+                fetchConversations(token, _state.value.conversationSearch)
+                fetchProjects(token)
+                pollAppBuild(token, job.task.id)
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + ChatMessageUi(
+                            role = "assistant",
+                            content = "I could not start the build: ${UserFacingErrors.describe(error, "the backend rejected the request")}",
+                            model = "cloud-builder",
+                        ),
+                        message = UiMessage("App build could not start", MessageSeverity.Error),
+                    )
+                }
             }
         }
     }
 
     // ---- GitHub --------------------------------------------------------------------------
+
+    fun onAppResumed() {
+        if (_state.value.token != null && !_state.value.sessionChecking) refreshGithub()
+    }
 
     fun refreshGithub() {
         val token = _state.value.token ?: return
@@ -1134,14 +1793,24 @@ class CloudOpenCodeViewModel(
     override fun onCleared() {
         buildPollJob?.cancel()
         appPollJob?.cancel()
+        streamHandle?.cancel()
+        streamHandle = null
         super.onCleared()
     }
 
     private companion object {
-        const val TAB_COUNT = 8
-        const val TAB_HOME = 0
-        const val TAB_CHAT = 1
+        const val TAB_COUNT = 12
+        const val TAB_CHAT = 0
+        const val TAB_APP = 1
+        const val TAB_CODE = 2
         const val TAB_GITHUB = 3
         const val TAB_BUILDS = 4
+        const val TAB_APK = 5
+        const val TAB_PROJECTS = 6
+        const val TAB_TASKS = 7
+        const val TAB_IMAGES = 8
+        const val TAB_SETTINGS = 9
+        const val TAB_HELP = 10
+        const val TAB_SEARCH = 11
     }
 }

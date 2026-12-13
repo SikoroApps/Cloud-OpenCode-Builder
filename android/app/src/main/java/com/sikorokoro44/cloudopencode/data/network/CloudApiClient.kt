@@ -22,6 +22,29 @@ interface CloudApiClient {
     fun logout(token: String): Result<Unit>
     fun history(token: String, sessionKey: String): Result<List<ChatMessageDto>>
     fun sendChat(token: String, sessionKey: String, content: String, webSearch: Boolean = false): Result<CloudChatResponse>
+    fun listConversations(token: String, query: String = ""): Result<List<ConversationSummaryDto>>
+    fun createConversation(token: String, title: String? = null, projectId: String? = null, model: String? = null, customInstructions: String? = null): Result<ConversationSummaryDto>
+    fun getConversation(token: String, conversationId: String): Result<ConversationDto>
+    fun updateConversation(token: String, conversationId: String, title: String? = null, model: String? = null, customInstructions: String? = null, projectId: String? = null, pinned: Boolean? = null): Result<ConversationSummaryDto>
+    fun deleteConversation(token: String, conversationId: String): Result<Unit>
+    fun exportConversation(token: String, conversationId: String, format: String = "markdown"): Result<String>
+    fun getSettings(token: String): Result<UserSettingsDto>
+    fun saveSettings(token: String, defaultModel: String? = null, customInstructions: String? = null, theme: String? = null, webSearch: Boolean = false): Result<UserSettingsDto>
+    fun streamChat(
+        token: String,
+        conversationId: String?,
+        content: String,
+        webSearch: Boolean,
+        model: String?,
+        customInstructions: String?,
+        attachments: List<ChatAttachmentDto>,
+        projectId: String?,
+        onEvent: (ChatStreamEvent) -> Unit,
+    ): Result<ChatStreamHandle>
+    fun stopChat(token: String, requestId: String): Result<Boolean>
+    fun regenerate(token: String, conversationId: String, model: String?, customInstructions: String?, webSearch: Boolean): Result<CloudChatResponse>
+    fun editMessage(token: String, conversationId: String, messageId: Long, content: String, model: String?, customInstructions: String?): Result<CloudChatResponse>
+    fun listProjects(token: String): Result<List<GithubProject>>
     fun githubOAuthStart(token: String): Result<GithubOAuthStart>
     fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String? = null): Result<AppBuildJob>
     fun getTask(token: String, taskId: String): Result<CloudTask>
@@ -69,6 +92,12 @@ class CloudApiClientImpl(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
+        .build()
+
+    private val streamClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
         .build()
 
     override fun baseUrl(): String = configuredBaseUrl
@@ -172,6 +201,201 @@ class CloudApiClientImpl(
             }
             messages
         }
+    }
+
+    override fun listConversations(token: String, query: String): Result<List<ConversationSummaryDto>> = runCatching {
+        val suffix = if (query.isBlank()) "" else "?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+        val response = request("GET", "/api/conversations$suffix", token, null)
+        val array = response.optJSONArray("conversations") ?: throw CloudApiError.Network("conversation list failed")
+        val conversations = ArrayList<ConversationSummaryDto>()
+        for (index in 0 until array.length()) {
+            array.optJSONObject(index)?.let { conversations.add(conversationSummaryFromJson(it)) }
+        }
+        conversations
+    }
+
+    override fun createConversation(
+        token: String,
+        title: String?,
+        projectId: String?,
+        model: String?,
+        customInstructions: String?,
+    ): Result<ConversationSummaryDto> = runCatching {
+        val body = JSONObject()
+        if (title != null) body.put("title", title)
+        if (projectId != null) body.put("projectId", projectId)
+        if (model != null) body.put("model", model)
+        if (customInstructions != null) body.put("customInstructions", customInstructions)
+        val response = request("POST", "/api/conversations", token, body)
+        response.optJSONObject("conversation")?.let(::conversationSummaryFromJson)
+            ?: throw CloudApiError.Network("conversation creation failed")
+    }
+
+    override fun getConversation(token: String, conversationId: String): Result<ConversationDto> = runCatching {
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        val response = request("GET", "/api/conversations/$encoded", token, null)
+        response.optJSONObject("conversation")?.let(::conversationFromJson)
+            ?: throw CloudApiError.Network("conversation lookup failed")
+    }
+
+    override fun updateConversation(
+        token: String,
+        conversationId: String,
+        title: String?,
+        model: String?,
+        customInstructions: String?,
+        projectId: String?,
+        pinned: Boolean?,
+    ): Result<ConversationSummaryDto> = runCatching {
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        val body = JSONObject()
+        if (title != null) body.put("title", title)
+        if (model != null) body.put("model", model)
+        if (customInstructions != null) body.put("customInstructions", customInstructions)
+        if (projectId != null) body.put("projectId", projectId)
+        if (pinned != null) body.put("pinned", pinned)
+        val response = request("PATCH", "/api/conversations/$encoded", token, body)
+        response.optJSONObject("conversation")?.let(::conversationSummaryFromJson)
+            ?: throw CloudApiError.Network("conversation update failed")
+    }
+
+    override fun deleteConversation(token: String, conversationId: String): Result<Unit> = runCatching {
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        request("DELETE", "/api/conversations/$encoded", token, null)
+        Unit
+    }
+
+    override fun exportConversation(token: String, conversationId: String, format: String): Result<String> = runCatching {
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        requestText("GET", "/api/conversations/$encoded/export?format=${java.net.URLEncoder.encode(format, "UTF-8")}", token)
+    }
+
+    override fun getSettings(token: String): Result<UserSettingsDto> = runCatching {
+        val response = request("GET", "/api/settings", token, null)
+        response.optJSONObject("settings")?.let(::settingsFromJson)
+            ?: throw CloudApiError.Network("settings response missing")
+    }
+
+    override fun saveSettings(
+        token: String,
+        defaultModel: String?,
+        customInstructions: String?,
+        theme: String?,
+        webSearch: Boolean,
+    ): Result<UserSettingsDto> = runCatching {
+        val body = JSONObject().put("webSearch", webSearch)
+        if (defaultModel != null) body.put("defaultModel", defaultModel)
+        if (customInstructions != null) body.put("customInstructions", customInstructions)
+        if (theme != null) body.put("theme", theme)
+        val response = request("PUT", "/api/settings", token, body)
+        response.optJSONObject("settings")?.let(::settingsFromJson)
+            ?: throw CloudApiError.Network("settings save failed")
+    }
+
+    override fun streamChat(
+        token: String,
+        conversationId: String?,
+        content: String,
+        webSearch: Boolean,
+        model: String?,
+        customInstructions: String?,
+        attachments: List<ChatAttachmentDto>,
+        projectId: String?,
+        onEvent: (ChatStreamEvent) -> Unit,
+    ): Result<ChatStreamHandle> = runCatching {
+        if (!isSecureUrl(configuredBaseUrl)) throw CloudApiError.Network("backend URL must be an allowed HTTPS URL")
+        val body = JSONObject()
+            .put("content", content)
+            .put("webSearch", webSearch)
+        if (!conversationId.isNullOrBlank()) body.put("conversationId", conversationId)
+        if (!model.isNullOrBlank()) body.put("model", model)
+        if (!customInstructions.isNullOrBlank()) body.put("customInstructions", customInstructions)
+        if (!projectId.isNullOrBlank()) body.put("projectId", projectId)
+        if (attachments.isNotEmpty()) {
+            val array = org.json.JSONArray()
+            for (attachment in attachments) {
+                array.put(JSONObject().apply {
+                    put("name", attachment.name)
+                    attachment.type?.let { put("type", it) }
+                    attachment.content?.let { put("content", it) }
+                    attachment.imageId?.let { put("imageId", it) }
+                    attachment.analysis?.let { put("analysis", it) }
+                })
+            }
+            body.put("attachments", array)
+        }
+        val request = Request.Builder()
+            .url(configuredBaseUrl.trimEnd('/') + "/api/chat/stream")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "text/event-stream")
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val call = streamClient.newCall(request)
+        val handle = ChatStreamHandle(call)
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                if (!handle.cancelled) {
+                    onEvent(ChatStreamEvent("error", message = "The connection to the backend was interrupted. Check your network and retry."))
+                }
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        val text = it.body?.string().orEmpty()
+                        val error = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                        onEvent(ChatStreamEvent("error", error = error.ifBlank { "chat_failed" }, message = "The backend rejected the chat request."))
+                        return
+                    }
+                    parseEventStream(it, handle, onEvent)
+                }
+            }
+        })
+        handle
+    }
+
+    override fun stopChat(token: String, requestId: String): Result<Boolean> = runCatching {
+        val response = request("POST", "/api/chat/stop", token, JSONObject().put("requestId", requestId))
+        response.optBoolean("stopped")
+    }
+
+    override fun regenerate(
+        token: String,
+        conversationId: String,
+        model: String?,
+        customInstructions: String?,
+        webSearch: Boolean,
+    ): Result<CloudChatResponse> = runCatching {
+        val body = JSONObject().put("conversationId", conversationId).put("webSearch", webSearch)
+        if (!model.isNullOrBlank()) body.put("model", model)
+        if (!customInstructions.isNullOrBlank()) body.put("customInstructions", customInstructions)
+        val response = request("POST", "/api/chat/regenerate", token, body)
+        chatResponseFromJson(response)
+    }
+
+    override fun editMessage(
+        token: String,
+        conversationId: String,
+        messageId: Long,
+        content: String,
+        model: String?,
+        customInstructions: String?,
+    ): Result<CloudChatResponse> = runCatching {
+        val body = JSONObject().put("conversationId", conversationId).put("content", content)
+        if (!model.isNullOrBlank()) body.put("model", model)
+        if (!customInstructions.isNullOrBlank()) body.put("customInstructions", customInstructions)
+        val response = request("POST", "/api/chat/messages/$messageId/edit", token, body)
+        chatResponseFromJson(response)
+    }
+
+    override fun listProjects(token: String): Result<List<GithubProject>> = runCatching {
+        val response = request("GET", "/api/projects", token, null)
+        val array = response.optJSONArray("projects") ?: throw CloudApiError.Network("project list failed")
+        val projects = ArrayList<GithubProject>()
+        for (index in 0 until array.length()) {
+            array.optJSONObject(index)?.let { projects.add(projectFromJson(it)) }
+        }
+        projects
     }
 
     override fun sendChat(token: String, sessionKey: String, content: String, webSearch: Boolean): Result<CloudChatResponse> {
@@ -639,6 +863,157 @@ class CloudApiClientImpl(
             ?: throw CloudApiError.Network("task retry failed")
     }
 
+    private fun conversationSummaryFromJson(json: JSONObject): ConversationSummaryDto = ConversationSummaryDto(
+        id = json.optString("id"),
+        title = json.optString("title", "New conversation"),
+        projectId = if (json.isNull("projectId")) null else json.optString("projectId"),
+        model = if (json.isNull("model")) null else json.optString("model"),
+        customInstructions = if (json.isNull("customInstructions")) null else json.optString("customInstructions"),
+        pinned = json.optBoolean("pinned"),
+        messageCount = json.optInt("messageCount"),
+        createdAt = json.optLong("createdAt"),
+        updatedAt = json.optLong("updatedAt"),
+        lastMessageAt = json.optLong("lastMessageAt"),
+    )
+
+    private fun conversationFromJson(json: JSONObject): ConversationDto {
+        val messages = ArrayList<ChatMessageDto>()
+        val array = json.optJSONArray("messages")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.let { messages.add(messageFromJson(it)) }
+            }
+        }
+        return ConversationDto(
+            id = json.optString("id"),
+            title = json.optString("title", "New conversation"),
+            projectId = if (json.isNull("projectId")) null else json.optString("projectId"),
+            model = if (json.isNull("model")) null else json.optString("model"),
+            customInstructions = if (json.isNull("customInstructions")) null else json.optString("customInstructions"),
+            pinned = json.optBoolean("pinned"),
+            messageCount = json.optInt("messageCount", messages.size),
+            createdAt = json.optLong("createdAt"),
+            updatedAt = json.optLong("updatedAt"),
+            lastMessageAt = json.optLong("lastMessageAt"),
+            messages = messages,
+        )
+    }
+
+    private fun settingsFromJson(json: JSONObject): UserSettingsDto = UserSettingsDto(
+        userId = json.optString("userId"),
+        defaultModel = if (json.isNull("defaultModel")) null else json.optString("defaultModel"),
+        customInstructions = if (json.isNull("customInstructions")) null else json.optString("customInstructions"),
+        theme = json.optString("theme", "dark"),
+        webSearch = json.optBoolean("webSearch"),
+        updatedAt = json.optLong("updatedAt"),
+    )
+
+    private fun attachmentFromJson(json: JSONObject): ChatAttachmentDto = ChatAttachmentDto(
+        name = json.optString("name", "attachment"),
+        type = if (json.isNull("type")) null else json.optString("type"),
+        content = if (json.isNull("content")) null else json.optString("content"),
+        imageId = if (json.isNull("imageId")) null else json.optString("imageId"),
+        analysis = if (json.isNull("analysis")) null else json.optString("analysis"),
+    )
+
+    private fun webSearchFromJson(json: JSONObject): WebSearchResponse {
+        val array = json.optJSONArray("results") ?: org.json.JSONArray()
+        val results = ArrayList<WebSearchResult>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            results.add(WebSearchResult(item.optString("title"), item.optString("url"), item.optString("snippet")))
+        }
+        return WebSearchResponse(json.optString("query"), json.optString("provider"), results)
+    }
+
+    private fun chatResponseFromJson(response: JSONObject): CloudChatResponse {
+        val aiObject = response.optJSONObject("ai")
+        val ai = aiObject?.let {
+            AiResultDto(
+                model = it.optString("model"),
+                content = it.optString("content"),
+                finishReason = it.optString("finishReason"),
+                attempts = ArrayList(),
+            )
+        }
+        return CloudChatResponse(
+            userMessage = response.optJSONObject("userMessage")?.let(::messageFromJson),
+            assistantMessage = response.optJSONObject("assistantMessage")?.let(::messageFromJson),
+            ai = ai,
+            webSearch = response.optJSONObject("webSearch")?.let(::webSearchFromJson),
+            conversation = response.optJSONObject("conversation")?.let(::conversationFromJson),
+        )
+    }
+
+    private fun parseEventStream(response: Response, handle: ChatStreamHandle, onEvent: (ChatStreamEvent) -> Unit) {
+        val source = response.body?.source() ?: return
+        var eventName = "message"
+        val data = StringBuilder()
+        fun dispatch() {
+            if (data.isEmpty()) return
+            val payload = runCatching { JSONObject(data.toString()) }.getOrNull()
+            if (payload != null) {
+                when (eventName) {
+                    "meta" -> {
+                        val requestId = payload.optString("requestId")
+                        handle.requestId = requestId
+                        onEvent(
+                            ChatStreamEvent(
+                                type = "meta",
+                                requestId = requestId,
+                                conversationId = payload.optString("conversationId"),
+                                userMessage = payload.optJSONObject("userMessage")?.let(::messageFromJson),
+                                webSearch = payload.optJSONObject("webSearch")?.let(::webSearchFromJson),
+                            ),
+                        )
+                    }
+                    "delta" -> onEvent(ChatStreamEvent("delta", content = payload.optString("content")))
+                    "done" -> onEvent(
+                        ChatStreamEvent(
+                            type = "done",
+                            requestId = payload.optString("requestId"),
+                            conversationId = payload.optString("conversationId"),
+                            assistantMessage = payload.optJSONObject("assistantMessage")?.let(::messageFromJson),
+                            model = if (payload.isNull("model")) null else payload.optString("model"),
+                            finishReason = if (payload.isNull("finishReason")) null else payload.optString("finishReason"),
+                            stopped = payload.optBoolean("stopped"),
+                        ),
+                    )
+                    "error" -> onEvent(
+                        ChatStreamEvent(
+                            type = "error",
+                            requestId = payload.optString("requestId"),
+                            error = payload.optString("error"),
+                            message = payload.optString("message"),
+                        ),
+                    )
+                }
+            }
+            data.clear()
+        }
+        try {
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                when {
+                    line.isEmpty() -> {
+                        dispatch()
+                        eventName = "message"
+                    }
+                    line.startsWith("event:") -> eventName = line.removePrefix("event:").trim()
+                    line.startsWith("data:") -> {
+                        if (data.isNotEmpty()) data.append('\n')
+                        data.append(line.removePrefix("data:").trim())
+                    }
+                }
+            }
+            dispatch()
+        } catch (error: java.io.IOException) {
+            if (!handle.cancelled) {
+                onEvent(ChatStreamEvent("error", message = "The response stream was interrupted. Retry the message."))
+            }
+        }
+    }
+
     private fun imageFromJson(json: JSONObject): CloudImage = CloudImage(
         id = json.optString("id"),
         projectId = if (json.isNull("projectId")) null else json.optString("projectId"),
@@ -723,16 +1098,42 @@ class CloudApiClientImpl(
         return values
     }
 
-    private fun messageFromJson(json: JSONObject): ChatMessageDto = ChatMessageDto(
-        id = json.optLong("id"),
-        userId = json.optString("userId"),
-        sessionKey = json.optString("sessionKey"),
-        role = json.optString("role"),
-        content = json.optString("content"),
-        model = if (json.isNull("model")) null else json.optString("model"),
-        createdAt = json.optLong("createdAt"),
-        updatedAt = json.optLong("updatedAt"),
-    )
+    private fun messageFromJson(json: JSONObject): ChatMessageDto {
+        val attachments = ArrayList<ChatAttachmentDto>()
+        val array = json.optJSONArray("attachments")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.let { attachments.add(attachmentFromJson(it)) }
+            }
+        }
+        return ChatMessageDto(
+            id = json.optLong("id"),
+            userId = json.optString("userId"),
+            sessionKey = json.optString("sessionKey"),
+            role = json.optString("role"),
+            content = json.optString("content"),
+            model = if (json.isNull("model")) null else json.optString("model"),
+            attachments = attachments,
+            createdAt = json.optLong("createdAt"),
+            updatedAt = json.optLong("updatedAt"),
+        )
+    }
+
+    private fun requestText(method: String, path: String, token: String?): String {
+        if (!isSecureUrl(configuredBaseUrl)) {
+            throw CloudApiError.Network("backend URL must be an allowed HTTPS URL")
+        }
+        val builder = Request.Builder().url(configuredBaseUrl.trimEnd('/') + path)
+        if (token != null) builder.addHeader("Authorization", "Bearer $token")
+        val request = if (method == "GET") builder.get().build() else builder.method(method, "".toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        val response = okHttpClient.newCall(request).execute()
+        val text = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            val error = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+            throw CloudApiError.Http(response.code, error)
+        }
+        return text
+    }
 
     private fun request(method: String, path: String, token: String?, body: JSONObject?): JSONObject {
         if (!isSecureUrl(configuredBaseUrl)) {

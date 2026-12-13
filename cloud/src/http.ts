@@ -1,8 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { hashPassword, verifyPassword, createUserSession, resolveUserByToken } from "./auth.ts";
-import { getChatHistory, appendChatMessage, runAssistantTurn } from "./chat.ts";
-import { FALLBACK_CHAIN } from "./ai.ts";
+import {
+  getChatHistory,
+  appendChatMessage,
+  runAssistantTurn,
+  createConversation,
+  ensureConversation,
+  listConversationSummaries,
+  getConversationDetail,
+  updateConversation,
+  deleteConversation,
+  exportConversation,
+  regenerateAssistant,
+  editUserMessage,
+} from "./chat.ts";
+import { handleChatStream, stopActiveChatStream } from "./chat-stream.ts";
+import { FALLBACK_CHAIN, isAllowedChatModel } from "./ai.ts";
 import { dispatchCloudTask } from "./dispatch.ts";
 import {
   getDb,
@@ -27,6 +41,9 @@ import {
   listBuilds,
   updateBuild,
   findProjectById,
+  listProjects,
+  getUserSettings,
+  saveUserSettings,
   saveBuildDownloadGrant,
   consumeBuildDownloadGrant,
   saveImage,
@@ -249,6 +266,202 @@ async function handleApiRequestInner(
     res.end();
     return;
   }
+  if (req.method === "GET" && path === "/api/settings") {
+    const settings = getUserSettings(auth.userId) || {
+      userId: auth.userId,
+      defaultModel: null,
+      customInstructions: null,
+      theme: "dark",
+      webSearch: false,
+      updatedAt: 0,
+    };
+    sendJson(res, 200, { settings });
+    return;
+  }
+  if (req.method === "PUT" && path === "/api/settings") {
+    const body = await readJson(req);
+    const requestedModel = body?.defaultModel == null ? null : String(body.defaultModel || "").trim() || null;
+    if (requestedModel && !isAllowedChatModel(requestedModel)) {
+      sendJson(res, 400, { error: "model_not_allowed" });
+      return;
+    }
+    const theme = body?.theme == null ? null : String(body.theme);
+    if (theme !== null && !["light", "dark", "system"].includes(theme)) {
+      sendJson(res, 400, { error: "invalid_theme" });
+      return;
+    }
+    const settings = saveUserSettings({
+      userId: auth.userId,
+      defaultModel: requestedModel,
+      customInstructions: body?.customInstructions == null ? null : String(body.customInstructions).slice(0, 8000),
+      theme,
+      webSearch: body?.webSearch === true,
+      now: Date.now(),
+    });
+    sendJson(res, 200, { settings });
+    return;
+  }
+  if (req.method === "GET" && path === "/api/conversations") {
+    const query = String(url.searchParams.get("q") || "").slice(0, 200);
+    sendJson(res, 200, { conversations: listConversationSummaries(auth.userId, query) });
+    return;
+  }
+  if (req.method === "POST" && path === "/api/conversations") {
+    const body = await readJson(req);
+    const requestedModel = body?.model == null ? null : String(body.model || "").trim() || null;
+    if (requestedModel && !isAllowedChatModel(requestedModel)) {
+      sendJson(res, 400, { error: "model_not_allowed" });
+      return;
+    }
+    const conversation = createConversation({
+      userId: auth.userId,
+      title: body?.title == null ? undefined : String(body.title).slice(0, 200),
+      projectId: body?.projectId == null ? null : String(body.projectId),
+      model: requestedModel,
+      customInstructions: body?.customInstructions == null ? null : String(body.customInstructions).slice(0, 8000),
+    });
+    sendJson(res, 201, { conversation });
+    return;
+  }
+  const conversationExportMatch = path.match(/^\/api\/conversations\/([^/]+)\/export$/);
+  if (conversationExportMatch && req.method === "GET") {
+    const conversationId = decodePathSegment(conversationExportMatch[1]);
+    const format = url.searchParams.get("format") === "json" ? "json" : "markdown";
+    try {
+      const text = exportConversation(auth.userId, conversationId, format);
+      const filename = `cloud-opencode-${conversationId.slice(0, 40)}.${format === "json" ? "json" : "md"}`;
+      res.writeHead(200, {
+        "Content-Type": format === "json" ? "application/json; charset=utf-8" : "text/markdown; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename.replace(/[^A-Za-z0-9._-]/g, "_")}"`,
+        "Cache-Control": "no-store",
+      });
+      res.end(text);
+    } catch {
+      sendJson(res, 404, { error: "conversation_not_found" });
+    }
+    return;
+  }
+  const conversationMatch = path.match(/^\/api\/conversations\/([^/]+)$/);
+  if (conversationMatch && req.method === "GET") {
+    const detail = getConversationDetail(auth.userId, decodePathSegment(conversationMatch[1]));
+    if (!detail) {
+      sendJson(res, 404, { error: "conversation_not_found" });
+      return;
+    }
+    sendJson(res, 200, { conversation: detail });
+    return;
+  }
+  if (conversationMatch && req.method === "PATCH") {
+    const body = await readJson(req);
+    const requestedModel = body?.model === undefined ? undefined : (body.model == null ? null : String(body.model || "").trim() || null);
+    if (requestedModel && !isAllowedChatModel(requestedModel)) {
+      sendJson(res, 400, { error: "model_not_allowed" });
+      return;
+    }
+    const conversation = updateConversation({
+      userId: auth.userId,
+      conversationId: decodePathSegment(conversationMatch[1]),
+      title: body?.title === undefined ? undefined : String(body.title),
+      projectId: body?.projectId === undefined ? undefined : (body.projectId == null ? null : String(body.projectId)),
+      model: requestedModel,
+      customInstructions: body?.customInstructions === undefined ? undefined : (body.customInstructions == null ? null : String(body.customInstructions)),
+      pinned: body?.pinned === undefined ? undefined : body.pinned === true,
+    });
+    if (!conversation) {
+      sendJson(res, 404, { error: "conversation_not_found" });
+      return;
+    }
+    sendJson(res, 200, { conversation });
+    return;
+  }
+  if (conversationMatch && req.method === "DELETE") {
+    const deleted = deleteConversation(auth.userId, decodePathSegment(conversationMatch[1]));
+    if (!deleted) {
+      sendJson(res, 404, { error: "conversation_not_found" });
+      return;
+    }
+    res.writeHead(204, { "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+  if (req.method === "POST" && path === "/api/chat/stream") {
+    const body = await readJson(req);
+    await handleChatStream(req, res, {
+      userId: auth.userId,
+      conversationId: body?.conversationId == null ? undefined : String(body.conversationId),
+      content: String(body?.content || ""),
+      webSearch: body?.webSearch === true,
+      model: body?.model == null ? null : String(body.model || "").trim() || null,
+      customInstructions: body?.customInstructions == null ? null : String(body.customInstructions),
+      attachments: body?.attachments,
+      projectId: body?.projectId == null ? null : String(body.projectId),
+      webSearchService: deps.webSearchService,
+    });
+    return;
+  }
+  if (req.method === "POST" && path === "/api/chat/stop") {
+    const body = await readJson(req);
+    const requestId = String(body?.requestId || "");
+    const stopped = requestId ? stopActiveChatStream(auth.userId, requestId) : false;
+    sendJson(res, 200, { stopped });
+    return;
+  }
+  if (req.method === "POST" && path === "/api/chat/regenerate") {
+    try {
+      const body = await readJson(req);
+      const conversationId = String(body?.conversationId || "");
+      if (!conversationId || conversationId.length > 200) throw new ApiRequestError(400, "invalid_request");
+      const requestedModel = body?.model == null ? null : String(body.model || "").trim() || null;
+      if (requestedModel && !isAllowedChatModel(requestedModel)) throw new ApiRequestError(400, "model_not_allowed");
+      let search;
+      if (body?.webSearch === true && deps.webSearchService) {
+        const history = getChatHistory(auth.userId, conversationId, 200);
+        const lastUser = [...history].reverse().find((message) => message.role === "user");
+        if (lastUser) {
+          const result = await deps.webSearchService.search({ query: lastUser.content, limit: 5 });
+          search = { query: result.query, results: result.results };
+        }
+      }
+      const result = await regenerateAssistant({
+        userId: auth.userId,
+        conversationId,
+        model: requestedModel,
+        customInstructions: body?.customInstructions == null ? null : String(body.customInstructions),
+        search,
+      });
+      sendJson(res, 200, { ...result, conversation: getConversationDetail(auth.userId, conversationId) });
+    } catch (error) {
+      sendFeatureError(res, error);
+    }
+    return;
+  }
+  const messageEditMatch = path.match(/^\/api\/chat\/messages\/(\d+)\/edit$/);
+  if (messageEditMatch && req.method === "POST") {
+    try {
+      const body = await readJson(req);
+      const conversationId = String(body?.conversationId || "");
+      const content = String(body?.content || "").trim();
+      if (!conversationId || !content || content.length > 20_000) throw new ApiRequestError(400, "invalid_request");
+      const requestedModel = body?.model == null ? null : String(body.model || "").trim() || null;
+      if (requestedModel && !isAllowedChatModel(requestedModel)) throw new ApiRequestError(400, "model_not_allowed");
+      const result = await editUserMessage({
+        userId: auth.userId,
+        conversationId,
+        messageId: Number(messageEditMatch[1]),
+        content,
+        model: requestedModel,
+        customInstructions: body?.customInstructions == null ? null : String(body.customInstructions),
+      });
+      sendJson(res, 200, { ...result, conversation: getConversationDetail(auth.userId, conversationId) });
+    } catch (error) {
+      sendFeatureError(res, error);
+    }
+    return;
+  }
+  if (req.method === "GET" && path === "/api/projects") {
+    sendJson(res, 200, { projects: listProjects(auth.userId) });
+    return;
+  }
   if (req.method === "GET" && path === "/api/chat/history") {
     const sessionKey = url.searchParams.get("sessionKey") || "default";
     if (sessionKey.length > 200) {
@@ -262,10 +475,15 @@ async function handleApiRequestInner(
   if (req.method === "POST" && path === "/api/chat") {
     try {
       const body = await readJson(req);
-      const sessionKey = String(body?.sessionKey || "default");
+      const sessionKey = String(body?.conversationId || body?.sessionKey || "default");
       const content = String(body?.content || "");
       if (!content.trim() || content.length > 20_000 || sessionKey.length > 200) {
         sendJson(res, 400, { error: "invalid_request" });
+        return;
+      }
+      const requestedModel = body?.model == null ? null : String(body.model || "").trim() || null;
+      if (requestedModel && !isAllowedChatModel(requestedModel)) {
+        sendJson(res, 400, { error: "model_not_allowed" });
         return;
       }
       const webSearchService = deps.webSearchService ?? createWebSearchService();
@@ -277,6 +495,10 @@ async function handleApiRequestInner(
         sessionKey,
         content,
         search: search ? { query: search.query, results: search.results } : undefined,
+        model: requestedModel,
+        customInstructions: body?.customInstructions == null ? null : String(body.customInstructions),
+        attachments: Array.isArray(body?.attachments) ? body.attachments : undefined,
+        projectId: body?.projectId == null ? null : String(body.projectId),
       });
       sendJson(res, 200, {
         userMessage,

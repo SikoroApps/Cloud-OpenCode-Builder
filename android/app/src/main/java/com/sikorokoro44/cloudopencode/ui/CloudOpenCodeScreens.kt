@@ -35,9 +35,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.sikorokoro44.cloudopencode.BuildConfig
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import java.util.Date
@@ -47,10 +49,35 @@ private val TABS = listOf("Create", "Chat", "Files", "GitHub", "Builds", "Tasks"
 @Composable
 fun CloudOpenCodeApp(viewModel: CloudOpenCodeViewModel) {
     val state by viewModel.state.collectAsState()
+    val dark = darkColorScheme(
+        primary = ChatAccent,
+        onPrimary = Color.White,
+        background = ChatDarkBackground,
+        onBackground = Color(0xFFECECEC),
+        surface = ChatDarkSurface,
+        onSurface = Color(0xFFECECEC),
+        surfaceVariant = ChatDarkElevated,
+        onSurfaceVariant = ChatMuted,
+        secondaryContainer = ChatUserBubble,
+        onSecondaryContainer = Color(0xFFECECEC),
+        outline = Color(0xFF3A3A3A),
+    )
+    val light = lightColorScheme(
+        primary = ChatAccent,
+        background = ChatLightBackground,
+        onBackground = Color(0xFF151515),
+        surface = ChatLightSurface,
+        onSurface = Color(0xFF151515),
+        surfaceVariant = ChatLightElevated,
+        onSurfaceVariant = Color(0xFF5F6368),
+        secondaryContainer = ChatLightUserBubble,
+        onSecondaryContainer = Color(0xFF151515),
+        outline = Color(0xFFD5D7DB),
+    )
     val colorScheme = when (state.themeMode) {
-        "dark" -> darkColorScheme()
-        "light" -> lightColorScheme()
-        else -> if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
+        "dark" -> dark
+        "light" -> light
+        else -> if (isSystemInDarkTheme()) dark else light
     }
     MaterialTheme(colorScheme = colorScheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -60,15 +87,16 @@ fun CloudOpenCodeApp(viewModel: CloudOpenCodeViewModel) {
             }
             when {
                 !state.onboardingComplete -> OnboardingScreen(viewModel)
+                state.sessionChecking -> SessionCheckingScreen(viewModel, state)
                 state.token == null -> LoginScreen(viewModel, state)
-                else -> MainScreen(viewModel, state)
+                else -> ChatGptMain(viewModel, state)
             }
         }
     }
 }
 
 @Composable
-private fun MessageBanner(state: CloudUiState, viewModel: CloudOpenCodeViewModel) {
+internal fun MessageBanner(state: CloudUiState, viewModel: CloudOpenCodeViewModel) {
     val message = state.message ?: return
     val color = when (message.severity) {
         MessageSeverity.Error -> MaterialTheme.colorScheme.error
@@ -85,7 +113,7 @@ private fun MessageBanner(state: CloudUiState, viewModel: CloudOpenCodeViewModel
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -114,6 +142,23 @@ private fun OnboardingScreen(viewModel: CloudOpenCodeViewModel) {
 }
 
 @Composable
+private fun SessionCheckingScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text("Cloud OpenCode", style = MaterialTheme.typography.headlineMedium)
+        Text("Checking your session…", modifier = Modifier.padding(top = 12.dp))
+        CircularProgressIndicator(Modifier.padding(top = 16.dp))
+        MessageBanner(state, viewModel)
+        if (state.canRetry) {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = viewModel::retrySessionCheck, modifier = Modifier.weight(1f)) { Text("Retry") }
+                OutlinedButton(onClick = viewModel::logout, modifier = Modifier.weight(1f)) { Text("Sign out") }
+            }
+        }
+        BuildStamp(state)
+    }
+}
+
+@Composable
 private fun LoginScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -135,7 +180,18 @@ private fun LoginScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
         TextButton(onClick = { viewModel.setThemeMode(if (state.themeMode == "dark") "light" else "dark") }) {
             Text(if (state.themeMode == "dark") "Use light theme" else "Use dark theme")
         }
+        BuildStamp(state)
     }
+}
+
+@Composable
+private fun BuildStamp(state: CloudUiState) {
+    Text(
+        "v${BuildConfig.VERSION_NAME} · ${state.backendBaseUrl.ifBlank { "backend not configured" }}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 12.dp),
+    )
 }
 
 @Composable
@@ -206,7 +262,7 @@ private fun ScreenContent(viewModel: CloudOpenCodeViewModel, state: CloudUiState
 }
 
 @Composable
-private fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(
         Modifier
             .fillMaxSize()
@@ -303,7 +359,7 @@ private fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
 }
 
 @Composable
-private fun AppBuildStatusCard(state: CloudUiState, viewModel: CloudOpenCodeViewModel) {
+internal fun AppBuildStatusCard(state: CloudUiState, viewModel: CloudOpenCodeViewModel) {
     val task = state.appTask
     val build = state.appBuild
     if (task == null && build == null && state.appApk == null && state.appBuildError == null) return
@@ -393,7 +449,7 @@ private fun ChatScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
 }
 
 @Composable
-private fun FilesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun FilesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Project: ${state.selectedProjectName ?: "none selected"}", style = MaterialTheme.typography.titleMedium)
         Row(
@@ -431,7 +487,7 @@ private fun FilesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
 }
 
 @Composable
-private fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("GitHub", style = MaterialTheme.typography.titleLarge)
         val status = state.githubStatus
@@ -482,7 +538,7 @@ private fun GithubScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
 }
 
 @Composable
-private fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Build history", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -547,7 +603,7 @@ private fun BuildsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
 }
 
 @Composable
-private fun TasksScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun TasksScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Cloud tasks", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -600,7 +656,7 @@ private fun TasksScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
 }
 
 @Composable
-private fun ImagesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun ImagesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Images", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(state.imagePrompt, viewModel::updateImagePrompt, label = { Text("Prompt") }, modifier = Modifier.fillMaxWidth())
@@ -627,7 +683,7 @@ private fun ImagesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState)
 }
 
 @Composable
-private fun SettingsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
+internal fun SettingsScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Settings", style = MaterialTheme.typography.titleLarge)
         Text("Theme", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))

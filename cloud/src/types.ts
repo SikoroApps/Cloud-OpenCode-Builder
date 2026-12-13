@@ -7,6 +7,13 @@ export interface ChatMessage {
   role: Role;
   content: string;
   model: string | null;
+  attachments?: Array<{
+    name: string;
+    type?: string;
+    content?: string;
+    imageId?: string;
+    analysis?: string;
+  }>;
   createdAt: number;
   updatedAt: number;
 }

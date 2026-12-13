@@ -47,6 +47,21 @@ function initializeSchema(database: SyncDatabase): void {
       expires_at INTEGER NOT NULL,
       revoked INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS conversations (
+      id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      project_id TEXT,
+      model TEXT,
+      custom_instructions TEXT,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_message_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS conversations_user_updated ON conversations(user_id, pinned DESC, last_message_at DESC);
     CREATE TABLE IF NOT EXISTS chat_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id TEXT NOT NULL,
@@ -54,7 +69,17 @@ function initializeSchema(database: SyncDatabase): void {
       role TEXT NOT NULL,
       content TEXT NOT NULL,
       model TEXT,
+      attachments TEXT,
       created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(user_id, session_key, id);
+    CREATE TABLE IF NOT EXISTS user_settings (
+      user_id TEXT PRIMARY KEY,
+      default_model TEXT,
+      custom_instructions TEXT,
+      theme TEXT,
+      web_search INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS github_oauth_states (
@@ -199,6 +224,7 @@ function initializeSchema(database: SyncDatabase): void {
     applied_at: "INTEGER",
   });
   ensureColumns(database, "project_builds", { task_id: "TEXT" });
+  ensureColumns(database, "chat_messages", { attachments: "TEXT" });
   database.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
 }
 
@@ -267,22 +293,222 @@ export function insertChatMessage(input: {
   content: string;
   model: string | null;
   now: number;
+  attachments?: unknown;
 }): void {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
-    "INSERT INTO chat_messages (user_id, session_key, role, content, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  ).run(input.userId, input.sessionKey, input.role, input.content, input.model, input.now, input.now);
+    "INSERT INTO chat_messages (user_id, session_key, role, content, model, attachments, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    input.userId,
+    input.sessionKey,
+    input.role,
+    input.content,
+    input.model,
+    input.attachments == null ? null : JSON.stringify(input.attachments),
+    input.now,
+    input.now,
+  );
 }
 
 export function listChatMessages(userId: string, sessionKey: string, limit = 200): any[] {
   return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
     .prepare(
-      "SELECT id, user_id AS userId, session_key AS sessionKey, role, content, model, created_at AS createdAt, updated_at AS updatedAt FROM chat_messages WHERE user_id = ? AND session_key = ? ORDER BY id ASC LIMIT ?",
+      "SELECT id, user_id AS userId, session_key AS sessionKey, role, content, model, attachments, created_at AS createdAt, updated_at AS updatedAt FROM chat_messages WHERE user_id = ? AND session_key = ? ORDER BY id ASC LIMIT ?",
     )
     .all(userId, sessionKey, limit) as any[];
 }
 
+export function findChatMessage(userId: string, messageId: number): any | undefined {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      "SELECT id, user_id AS userId, session_key AS sessionKey, role, content, model, attachments, created_at AS createdAt, updated_at AS updatedAt FROM chat_messages WHERE user_id = ? AND id = ?",
+    )
+    .get(userId, messageId) as any;
+}
+
+export function updateChatMessage(userId: string, messageId: number, content: string, now: number): any | undefined {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare("UPDATE chat_messages SET content = ?, updated_at = ? WHERE user_id = ? AND id = ?")
+    .run(content, now, userId, messageId);
+  return findChatMessage(userId, messageId);
+}
+
+export function deleteChatMessage(userId: string, messageId: number): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare("DELETE FROM chat_messages WHERE user_id = ? AND id = ?")
+    .run(userId, messageId);
+}
+
+export function deleteChatMessagesAfter(userId: string, sessionKey: string, messageId: number): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare("DELETE FROM chat_messages WHERE user_id = ? AND session_key = ? AND id > ?")
+    .run(userId, sessionKey, messageId);
+}
+
 export function deleteChatMessages(userId: string, sessionKey: string): void {
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare("DELETE FROM chat_messages WHERE user_id = ? AND session_key = ?").run(userId, sessionKey);
+}
+
+export function insertConversation(input: {
+  id: string;
+  userId: string;
+  title: string;
+  projectId?: string | null;
+  model?: string | null;
+  customInstructions?: string | null;
+  now: number;
+}): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
+    `INSERT INTO conversations
+      (id, user_id, title, project_id, model, custom_instructions, pinned, archived, created_at, updated_at, last_message_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.title,
+    input.projectId ?? null,
+    input.model ?? null,
+    input.customInstructions ?? null,
+    input.now,
+    input.now,
+    input.now,
+  );
+}
+
+export function findConversation(userId: string, conversationId: string): any | undefined {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `SELECT id, user_id AS userId, title, project_id AS projectId, model,
+              custom_instructions AS customInstructions, pinned, archived,
+              created_at AS createdAt, updated_at AS updatedAt, last_message_at AS lastMessageAt
+       FROM conversations WHERE user_id = ? AND id = ?`,
+    )
+    .get(userId, conversationId) as any;
+}
+
+export function listConversations(userId: string, limit = 200): any[] {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `SELECT c.id, c.user_id AS userId, c.title, c.project_id AS projectId, c.model,
+              c.custom_instructions AS customInstructions, c.pinned, c.archived,
+              c.created_at AS createdAt, c.updated_at AS updatedAt, c.last_message_at AS lastMessageAt,
+              (SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = c.user_id AND m.session_key = c.id) AS messageCount
+       FROM conversations c WHERE c.user_id = ? AND c.archived = 0
+       ORDER BY c.pinned DESC, c.last_message_at DESC LIMIT ?`,
+    )
+    .all(userId, limit) as any[];
+}
+
+export function listLegacyConversationKeys(userId: string): any[] {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `SELECT m.session_key AS id, MIN(m.created_at) AS createdAt, MAX(m.created_at) AS lastMessageAt,
+              COUNT(*) AS messageCount,
+              (SELECT fm.content FROM chat_messages fm
+               WHERE fm.user_id = m.user_id AND fm.session_key = m.session_key AND fm.role = 'user'
+               ORDER BY fm.id ASC LIMIT 1) AS firstUserContent
+       FROM chat_messages m
+       WHERE m.user_id = ?
+         AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.user_id = m.user_id AND c.id = m.session_key)
+       GROUP BY m.session_key
+       ORDER BY lastMessageAt DESC LIMIT 200`,
+    )
+    .all(userId) as any[];
+}
+
+export function searchConversations(userId: string, query: string, limit = 100): any[] {
+  const like = `%${query.replace(/[%_]/g, "\\$&")}%`;
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `SELECT c.id, c.user_id AS userId, c.title, c.project_id AS projectId, c.model,
+              c.custom_instructions AS customInstructions, c.pinned, c.archived,
+              c.created_at AS createdAt, c.updated_at AS updatedAt, c.last_message_at AS lastMessageAt,
+              (SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = c.user_id AND m.session_key = c.id) AS messageCount
+       FROM conversations c
+       WHERE c.user_id = ? AND c.archived = 0
+         AND (c.title LIKE ? ESCAPE '\\' OR EXISTS (
+           SELECT 1 FROM chat_messages m WHERE m.user_id = c.user_id AND m.session_key = c.id
+             AND m.content LIKE ? ESCAPE '\\'
+         ))
+       ORDER BY c.pinned DESC, c.last_message_at DESC LIMIT ?`,
+    )
+    .all(userId, like, like, limit) as any[];
+}
+
+export function updateConversation(input: {
+  userId: string;
+  conversationId: string;
+  title?: string;
+  projectId?: string | null;
+  model?: string | null;
+  customInstructions?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  now: number;
+}): any | undefined {
+  const current = findConversation(input.userId, input.conversationId);
+  if (!current) return undefined;
+  const title = input.title !== undefined ? input.title : current.title;
+  const projectId = input.projectId !== undefined ? input.projectId : current.projectId;
+  const model = input.model !== undefined ? input.model : current.model;
+  const customInstructions = input.customInstructions !== undefined ? input.customInstructions : current.customInstructions;
+  const pinned = input.pinned !== undefined ? (input.pinned ? 1 : 0) : current.pinned;
+  const archived = input.archived !== undefined ? (input.archived ? 1 : 0) : current.archived;
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
+    `UPDATE conversations SET title = ?, project_id = ?, model = ?, custom_instructions = ?,
+       pinned = ?, archived = ?, updated_at = ? WHERE user_id = ? AND id = ?`,
+  ).run(title, projectId, model, customInstructions, pinned, archived, input.now, input.userId, input.conversationId);
+  return findConversation(input.userId, input.conversationId);
+}
+
+export function touchConversation(userId: string, conversationId: string, now: number, model?: string | null): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare("UPDATE conversations SET last_message_at = ?, updated_at = ?, model = COALESCE(?, model) WHERE user_id = ? AND id = ?")
+    .run(now, now, model ?? null, userId, conversationId);
+}
+
+export function deleteConversation(userId: string, conversationId: string): void {
+  const db = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite");
+  db.prepare("DELETE FROM chat_messages WHERE user_id = ? AND session_key = ?").run(userId, conversationId);
+  db.prepare("DELETE FROM conversations WHERE user_id = ? AND id = ?").run(userId, conversationId);
+}
+
+export function getUserSettings(userId: string): any | undefined {
+  const row = getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `SELECT user_id AS userId, default_model AS defaultModel, custom_instructions AS customInstructions,
+              theme, web_search AS webSearch, updated_at AS updatedAt
+       FROM user_settings WHERE user_id = ?`,
+    )
+    .get(userId) as any;
+  return row ? { ...row, webSearch: Boolean(row.webSearch) } : undefined;
+}
+
+export function saveUserSettings(input: {
+  userId: string;
+  defaultModel?: string | null;
+  customInstructions?: string | null;
+  theme?: string | null;
+  webSearch?: boolean;
+  now: number;
+}): any | undefined {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
+    `INSERT INTO user_settings (user_id, default_model, custom_instructions, theme, web_search, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       default_model = excluded.default_model,
+       custom_instructions = excluded.custom_instructions,
+       theme = excluded.theme,
+       web_search = excluded.web_search,
+       updated_at = excluded.updated_at`,
+  ).run(
+    input.userId,
+    input.defaultModel ?? null,
+    input.customInstructions ?? null,
+    input.theme ?? null,
+    input.webSearch ? 1 : 0,
+    input.now,
+  );
+  return getUserSettings(input.userId);
 }
 
 export function insertGithubState(stateHash: string, userId: string, now: number, expiresAt: number): void {

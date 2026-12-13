@@ -93,6 +93,9 @@ export function selectRateLimitPolicy(path: string, method: string): RateLimitPo
   if (path === "/api/github/oauth/start") return RATE_LIMIT_POLICIES.oauth;
   if (
     path === "/api/chat" ||
+    path === "/api/chat/stream" ||
+    path === "/api/chat/regenerate" ||
+    /^\/api\/chat\/messages\/\d+\/edit$/.test(path) ||
     path === "/api/search" ||
     path === "/api/projects/ai-files" ||
     /^\/api\/images\/[^/]+\/analyze$/.test(path)

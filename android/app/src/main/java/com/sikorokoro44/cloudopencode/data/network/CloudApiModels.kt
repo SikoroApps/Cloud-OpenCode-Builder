@@ -17,6 +17,14 @@ data class AiResultDto(
     val attempts: List<AiAttemptDto>,
 )
 
+data class ChatAttachmentDto(
+    val name: String,
+    val type: String? = null,
+    val content: String? = null,
+    val imageId: String? = null,
+    val analysis: String? = null,
+)
+
 data class ChatMessageDto(
     val id: Long,
     val userId: String,
@@ -24,6 +32,7 @@ data class ChatMessageDto(
     val role: String,
     val content: String,
     val model: String?,
+    val attachments: List<ChatAttachmentDto> = emptyList(),
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -33,7 +42,74 @@ data class CloudChatResponse(
     val assistantMessage: ChatMessageDto?,
     val ai: AiResultDto?,
     val webSearch: WebSearchResponse? = null,
+    val conversation: ConversationDto? = null,
 )
+
+data class ConversationSummaryDto(
+    val id: String,
+    val title: String,
+    val projectId: String?,
+    val model: String?,
+    val customInstructions: String?,
+    val pinned: Boolean,
+    val messageCount: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastMessageAt: Long,
+)
+
+data class ConversationDto(
+    val id: String,
+    val title: String,
+    val projectId: String?,
+    val model: String?,
+    val customInstructions: String?,
+    val pinned: Boolean,
+    val messageCount: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastMessageAt: Long,
+    val messages: List<ChatMessageDto>,
+)
+
+data class UserSettingsDto(
+    val userId: String,
+    val defaultModel: String?,
+    val customInstructions: String?,
+    val theme: String,
+    val webSearch: Boolean,
+    val updatedAt: Long,
+)
+
+data class ChatStreamEvent(
+    val type: String,
+    val requestId: String? = null,
+    val conversationId: String? = null,
+    val content: String? = null,
+    val userMessage: ChatMessageDto? = null,
+    val assistantMessage: ChatMessageDto? = null,
+    val model: String? = null,
+    val finishReason: String? = null,
+    val stopped: Boolean = false,
+    val error: String? = null,
+    val message: String? = null,
+    val webSearch: WebSearchResponse? = null,
+)
+
+class ChatStreamHandle internal constructor(
+    private val call: okhttp3.Call,
+) {
+    @Volatile
+    var requestId: String? = null
+    @Volatile
+    var cancelled: Boolean = false
+        private set
+
+    fun cancel() {
+        cancelled = true
+        call.cancel()
+    }
+}
 
 data class GithubOAuthStart(
     val authorizationUrl: String,
