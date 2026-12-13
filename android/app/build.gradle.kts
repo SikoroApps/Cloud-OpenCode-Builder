@@ -12,11 +12,11 @@ android {
         applicationId = "com.sikorokoro44.cloudopencode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Public, non-secret endpoints only. Empty means the cloud backend is not configured.
-        val cloudBaseUrl = (System.getenv("CLOUD_BASE_URL") ?: "")
+        // Public, non-secret endpoint. Release CI overrides this with CLOUD_BASE_URL.
+        val cloudBaseUrl = (System.getenv("CLOUD_BASE_URL") ?: "https://cloud-opencode-backend-52iv.onrender.com")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         val cloudHostAllowlist = (System.getenv("CLOUD_HOST_ALLOWLIST") ?: "")

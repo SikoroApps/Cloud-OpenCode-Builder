@@ -148,6 +148,7 @@ data class GithubProject(
     val repoName: String,
     val defaultBranch: String,
     val htmlUrl: String,
+    val kind: String = "android",
 )
 
 data class ProjectFile(
@@ -155,6 +156,25 @@ data class ProjectFile(
     val content: String,
     val dirty: Boolean,
     val updatedAt: Long,
+)
+
+data class ProjectArchiveLink(
+    val url: String,
+    val downloadUrl: String,
+    val filename: String,
+    val expiresAt: Long,
+    val expiresIn: Long,
+)
+
+data class ProjectPullRequest(
+    val number: Int,
+    val url: String,
+)
+
+data class ProjectPullRequestResult(
+    val branch: String,
+    val pullRequest: ProjectPullRequest,
+    val files: List<String>,
 )
 
 data class AiFilePlanResult(

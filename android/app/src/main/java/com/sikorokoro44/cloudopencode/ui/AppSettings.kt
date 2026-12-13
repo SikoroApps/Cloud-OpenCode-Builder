@@ -22,7 +22,7 @@ class AppSettings(context: Context) {
         }
 
     var themeMode: String
-        get() = prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
+        get() = prefs.getString(KEY_THEME_MODE, THEME_DARK) ?: THEME_DARK
         set(value) {
             prefs.edit().putString(KEY_THEME_MODE, value).commit()
         }
@@ -47,5 +47,6 @@ class AppSettings(context: Context) {
         const val KEY_CHAT_SESSION = "chat_session"
         const val DEFAULT_SESSION = "default"
         const val THEME_SYSTEM = "system"
+        const val THEME_DARK = "dark"
     }
 }

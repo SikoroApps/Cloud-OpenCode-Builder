@@ -108,6 +108,7 @@ function initializeSchema(database: SyncDatabase): void {
       repo_name TEXT NOT NULL,
       default_branch TEXT NOT NULL,
       html_url TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'android',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       UNIQUE(user_id, repo_full_name)
@@ -156,6 +157,13 @@ function initializeSchema(database: SyncDatabase): void {
       user_id TEXT NOT NULL,
       build_id TEXT NOT NULL,
       artifact_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS project_download_grants (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL
     );
@@ -224,6 +232,7 @@ function initializeSchema(database: SyncDatabase): void {
     applied_at: "INTEGER",
   });
   ensureColumns(database, "project_builds", { task_id: "TEXT" });
+  ensureColumns(database, "projects", { kind: "TEXT NOT NULL DEFAULT 'android'" });
   ensureColumns(database, "chat_messages", { attachments: "TEXT" });
   database.exec("CREATE INDEX IF NOT EXISTS cloud_tasks_claimable ON cloud_tasks(status, next_attempt_at, created_at)");
 }
@@ -597,18 +606,21 @@ export function saveProject(input: {
   repoName: string;
   defaultBranch: string;
   htmlUrl: string;
+  kind?: string;
   now: number;
 }): void {
+  const kind = input.kind === "web" ? "web" : "android";
   getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
     `INSERT INTO projects
-      (id, user_id, repo_id, repo_full_name, repo_owner, repo_name, default_branch, html_url, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, user_id, repo_id, repo_full_name, repo_owner, repo_name, default_branch, html_url, kind, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, repo_full_name) DO UPDATE SET
       repo_id = excluded.repo_id,
       repo_owner = excluded.repo_owner,
       repo_name = excluded.repo_name,
       default_branch = excluded.default_branch,
       html_url = excluded.html_url,
+      kind = excluded.kind,
       updated_at = excluded.updated_at`,
   ).run(
     input.id,
@@ -619,6 +631,7 @@ export function saveProject(input: {
     input.repoName,
     input.defaultBranch,
     input.htmlUrl,
+    kind,
     input.now,
     input.now,
   );
@@ -629,7 +642,7 @@ export function findProjectByRepo(userId: string, repoFullName: string): any | u
     .prepare(
       `SELECT id, repo_id AS repoId, repo_full_name AS repoFullName, repo_owner AS repoOwner,
               repo_name AS repoName, default_branch AS defaultBranch, html_url AS htmlUrl,
-              created_at AS createdAt, updated_at AS updatedAt
+              kind, created_at AS createdAt, updated_at AS updatedAt
        FROM projects WHERE user_id = ? AND repo_full_name = ?`,
     )
     .get(userId, repoFullName) as any;
@@ -640,7 +653,7 @@ export function findProjectById(userId: string, projectId: string): any | undefi
     .prepare(
       `SELECT id, repo_id AS repoId, repo_full_name AS repoFullName, repo_owner AS repoOwner,
               repo_name AS repoName, default_branch AS defaultBranch, html_url AS htmlUrl,
-              created_at AS createdAt, updated_at AS updatedAt
+              kind, created_at AS createdAt, updated_at AS updatedAt
        FROM projects WHERE user_id = ? AND id = ?`,
     )
     .get(userId, projectId) as any;
@@ -658,7 +671,7 @@ export function findSelectedProject(userId: string): any | undefined {
     .prepare(
       `SELECT p.id, p.repo_id AS repoId, p.repo_full_name AS repoFullName, p.repo_owner AS repoOwner,
               p.repo_name AS repoName, p.default_branch AS defaultBranch, p.html_url AS htmlUrl,
-              s.selected_at AS selectedAt
+              p.kind AS kind, s.selected_at AS selectedAt
        FROM project_selections s JOIN projects p ON p.id = s.project_id WHERE s.user_id = ?`,
     )
     .get(userId) as any;
@@ -669,7 +682,7 @@ export function listProjects(userId: string): any[] {
     .prepare(
       `SELECT id, repo_id AS repoId, repo_full_name AS repoFullName, repo_owner AS repoOwner,
               repo_name AS repoName, default_branch AS defaultBranch, html_url AS htmlUrl,
-              created_at AS createdAt, updated_at AS updatedAt
+              kind, created_at AS createdAt, updated_at AS updatedAt
        FROM projects WHERE user_id = ? ORDER BY updated_at DESC`,
     )
     .all(userId) as any[];
@@ -850,6 +863,32 @@ export function consumeBuildDownloadGrant(tokenHash: string, now: number): any |
        WHERE token_hash = ? AND expires_at > ?
        RETURNING token_hash AS tokenHash, user_id AS userId, build_id AS buildId,
                  artifact_id AS artifactId, expires_at AS expiresAt`,
+    )
+    .get(tokenHash, now) as any;
+}
+
+export function saveProjectDownloadGrant(input: {
+  tokenHash: string;
+  userId: string;
+  projectId: string;
+  now: number;
+  expiresAt: number;
+}): void {
+  getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite").prepare(
+    `INSERT INTO project_download_grants
+      (token_hash, user_id, project_id, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(input.tokenHash, input.userId, input.projectId, input.now, input.expiresAt);
+}
+
+/** Atomically consume an unexpired project archive grant. */
+export function consumeProjectDownloadGrant(tokenHash: string, now: number): any | undefined {
+  return getDb(process.env.CLOUD_DB_PATH || "cloud-opencode-backend.sqlite")
+    .prepare(
+      `DELETE FROM project_download_grants
+       WHERE token_hash = ? AND expires_at > ?
+       RETURNING token_hash AS tokenHash, user_id AS userId, project_id AS projectId,
+                 expires_at AS expiresAt`,
     )
     .get(tokenHash, now) as any;
 }

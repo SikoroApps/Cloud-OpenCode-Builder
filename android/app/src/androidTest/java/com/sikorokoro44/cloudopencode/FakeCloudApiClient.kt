@@ -30,9 +30,11 @@ import com.sikorokoro44.cloudopencode.data.network.GithubRepository
 import com.sikorokoro44.cloudopencode.data.network.GithubStatus
 import com.sikorokoro44.cloudopencode.data.network.ImageAnalysisResult
 import com.sikorokoro44.cloudopencode.data.network.ProjectBuild
+import com.sikorokoro44.cloudopencode.data.network.ProjectArchiveLink
 import com.sikorokoro44.cloudopencode.data.network.ProjectCommit
 import com.sikorokoro44.cloudopencode.data.network.ProjectCommitResult
 import com.sikorokoro44.cloudopencode.data.network.ProjectFile
+import com.sikorokoro44.cloudopencode.data.network.ProjectPullRequestResult
 import com.sikorokoro44.cloudopencode.data.network.ReleaseTemplate
 import com.sikorokoro44.cloudopencode.data.network.UserSettingsDto
 import com.sikorokoro44.cloudopencode.data.network.WebSearchResponse
@@ -193,7 +195,7 @@ class FakeCloudApiClient : CloudApiClient {
             connectedAt = if (githubConnected) 1L else null,
         ),
     )
-    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?): Result<AppBuildJob> =
+    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?, kind: String): Result<AppBuildJob> =
         appJob?.let { Result.success(it) } ?: notConnected()
 
     override fun getTask(token: String, taskId: String): Result<CloudTask> =
@@ -207,10 +209,12 @@ class FakeCloudApiClient : CloudApiClient {
     override fun githubRepositories(token: String): Result<List<GithubRepository>> = notConnected()
     override fun selectedGithubProject(token: String): Result<GithubProject?> = notConnected()
     override fun projectFiles(token: String): Result<List<ProjectFile>> = notConnected()
+    override fun projectArchiveLink(token: String): Result<ProjectArchiveLink> = notConnected()
+    override fun createProjectPullRequest(token: String, title: String, body: String): Result<ProjectPullRequestResult> = notConnected()
     override fun projectCommits(token: String): Result<List<ProjectCommit>> = notConnected()
     override fun builds(token: String): Result<List<ProjectBuild>> = notConnected()
-    override fun listTasks(token: String, projectId: String?): Result<List<CloudTask>> = notConnected()
-    override fun listImages(token: String, projectId: String?): Result<List<CloudImage>> = notConnected()
+    override fun listTasks(token: String, projectId: String?): Result<List<CloudTask>> = Result.success(emptyList())
+    override fun listImages(token: String, projectId: String?): Result<List<CloudImage>> = Result.success(emptyList())
 
     private fun <T> notConnected(): Result<T> = Result.failure(CloudApiError.Http(409, "github_not_connected"))
 

@@ -16,20 +16,28 @@ class EncryptedTokenStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("cloud_opencode_token", Context.MODE_PRIVATE)
 
     fun save(token: String) {
+        val encrypted = try {
+            encrypt(token)
+        } catch (_: Throwable) {
+            deleteKey()
+            encrypt(token)
+        }
         // commit() makes the token durable before the app can show an authenticated screen.
         prefs.edit()
-            .putString("token", encrypt(token))
+            .putString("token", encrypted)
             .putString("base_url", BuildConfig.CLOUD_BASE_URL)
             .commit()
     }
 
     fun load(): String? {
         val savedBaseUrl = prefs.getString("base_url", null)
-        if (savedBaseUrl != null && savedBaseUrl != BuildConfig.CLOUD_BASE_URL) {
+        if (savedBaseUrl != null && normalizeUrl(savedBaseUrl) != normalizeUrl(BuildConfig.CLOUD_BASE_URL)) {
             clear()
             return null
         }
-        return decrypt(prefs.getString("token", null))
+        val decrypted = decrypt(prefs.getString("token", null))
+        if (decrypted == null && prefs.contains("token")) clear()
+        return decrypted
     }
 
     fun clear() {
@@ -64,23 +72,44 @@ class EncryptedTokenStore(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun deleteKey() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+            keyStore.load(null)
+            keyStore.deleteEntry(keyAlias)
+        }
+    }
+
     private fun keyStoreKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
         keyStore.load(null)
-        val existing = keyStore.getKey(keyAlias, null)
+        val existing = runCatching { keyStore.getKey(keyAlias, null) }.getOrNull()
         if (existing is SecretKey) return existing
+        runCatching { keyStore.deleteEntry(keyAlias) }
+        return try {
+            generateAesKey(256)
+        } catch (_: Throwable) {
+            // Some Android Go devices only expose a 128-bit AES key in the Keystore.
+            runCatching { keyStore.deleteEntry(keyAlias) }
+            generateAesKey(128)
+        }
+    }
+
+    private fun generateAesKey(keySize: Int): SecretKey {
         val spec = KeyGenParameterSpec.Builder(
             keyAlias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
+            .setKeySize(keySize)
             .build()
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         keyGenerator.init(spec)
         return keyGenerator.generateKey()
     }
+
+    private fun normalizeUrl(url: String): String = url.trim().trimEnd('/')
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"

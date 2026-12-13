@@ -270,9 +270,9 @@ internal fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Build an Android app", style = MaterialTheme.typography.headlineSmall)
+        Text("Build an Android app or website", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Describe the app in ordinary language. Cloud OpenCode writes the code, commits it to your GitHub repository, runs the build in GitHub Actions and gives you an APK.",
+            "Describe the app in ordinary language. Cloud OpenCode writes the code, commits it to your GitHub repository, and either runs the Android build in GitHub Actions or prepares a downloadable web project ZIP.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -307,6 +307,17 @@ internal fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
             minLines = 5,
             modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp).testTag("appPrompt"),
         )
+        Text("Project type", style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { viewModel.setAppKind("android") },
+                enabled = state.appProjectKind != "android",
+            ) { Text("Android APK") }
+            OutlinedButton(
+                onClick = { viewModel.setAppKind("web") },
+                enabled = state.appProjectKind != "web",
+            ) { Text("Website / web app") }
+        }
         OutlinedTextField(
             value = state.appNameInput,
             onValueChange = viewModel::updateAppName,
@@ -314,13 +325,15 @@ internal fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = state.packageNameInput,
-            onValueChange = viewModel::updatePackageName,
-            label = { Text("Android package (optional, e.g. com.example.myapp)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (state.appProjectKind == "android") {
+            OutlinedTextField(
+                value = state.packageNameInput,
+                onValueChange = viewModel::updatePackageName,
+                label = { Text("Android package (optional, e.g. com.example.myapp)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Text("AI model: automatic free-model fallback", style = MaterialTheme.typography.labelLarge)
         state.models.take(4).forEachIndexed { index, model ->
@@ -332,7 +345,14 @@ internal fun HomeScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) 
             enabled = !state.loading && !state.appBuildPolling && state.appPrompt.isNotBlank() && state.githubStatus?.connected == true,
             modifier = Modifier.fillMaxWidth().testTag("buildAppButton"),
         ) {
-            Text(if (state.appBuildPolling) "Building in the cloud…" else "Build App")
+            Text(
+                when {
+                    state.appBuildPolling && state.appProjectKind == "web" -> "Generating in the cloud…"
+                    state.appBuildPolling -> "Building in the cloud…"
+                    state.appProjectKind == "web" -> "Generate Website"
+                    else -> "Build App"
+                },
+            )
         }
         if (state.loading || state.appBuildPolling) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -369,7 +389,12 @@ internal fun AppBuildStatusCard(state: CloudUiState, viewModel: CloudOpenCodeVie
             task?.let {
                 Text("Task: ${it.status.uppercase()} · ${it.progress}%", style = MaterialTheme.typography.bodyMedium)
                 if (it.status == "queued") Text("Waiting for a cloud worker…", style = MaterialTheme.typography.bodySmall)
-                if (it.status == "running") Text("Generating source code and applying it to GitHub…", style = MaterialTheme.typography.bodySmall)
+                if (it.status == "running") {
+                    Text(
+                        if (state.appProjectKind == "web") "Generating HTML, CSS and JavaScript, then committing to GitHub…" else "Generating source code and applying it to GitHub…",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             build?.let {
                 Text("Build: ${it.status.uppercase()} ${it.conclusion ?: ""}".trim(), style = MaterialTheme.typography.bodyMedium)
@@ -387,8 +412,21 @@ internal fun AppBuildStatusCard(state: CloudUiState, viewModel: CloudOpenCodeVie
                 Text("SHA-256: ${apk.sha256}", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { viewModel.openAppApk() }, modifier = Modifier.fillMaxWidth()) { Text("Download APK") }
             }
+            if (state.appWebReady) {
+                Text("Web project ready", style = MaterialTheme.typography.titleSmall)
+                Text("Download the ZIP, then open index.html or run `python3 -m http.server`.", style = MaterialTheme.typography.bodySmall)
+                Button(
+                    onClick = { viewModel.downloadProjectArchive() },
+                    enabled = !state.projectArchiveLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.projectArchiveLoading) "Preparing ZIP…" else "Download project ZIP") }
+            }
             if (state.appBuildPolling) {
-                Text("Working in the cloud. You can close the app; the task continues on the server.", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (state.appProjectKind == "web") "Working in the cloud. You can close the app; the web project continues on the server."
+                    else "Working in the cloud. You can close the app; the task continues on the server.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
@@ -452,12 +490,27 @@ private fun ChatScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
 internal fun FilesScreen(viewModel: CloudOpenCodeViewModel, state: CloudUiState) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Project: ${state.selectedProjectName ?: "none selected"}", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "${state.files.count { it.dirty }} uncommitted file(s) · ${state.appProjectKind.replaceFirstChar { it.uppercase() }} project",
+            style = MaterialTheme.typography.labelMedium,
+        )
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(onClick = { viewModel.refreshFiles() }) { Text("Refresh") }
             Button(onClick = { viewModel.commitProject() }) { Text("Commit") }
+            OutlinedButton(
+                onClick = { viewModel.createProjectPullRequest() },
+                enabled = state.files.any { it.dirty } && !state.pullRequestLoading,
+            ) { Text(if (state.pullRequestLoading) "Creating PR…" else "Create PR") }
+            OutlinedButton(
+                onClick = { viewModel.downloadProjectArchive() },
+                enabled = !state.projectArchiveLoading,
+            ) { Text(if (state.projectArchiveLoading) "Preparing ZIP…" else "Download ZIP") }
+        }
+        state.pullRequestUrl?.let { url ->
+            Text("Pull request: $url", style = MaterialTheme.typography.labelSmall, color = ChatAccent)
         }
         state.selectedFilePath?.let { Text("Editing: $it", style = MaterialTheme.typography.labelMedium) }
         LazyColumn(Modifier.weight(0.3f)) {

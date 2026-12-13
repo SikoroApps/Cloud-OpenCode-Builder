@@ -46,6 +46,8 @@ import {
   saveUserSettings,
   saveBuildDownloadGrant,
   consumeBuildDownloadGrant,
+  saveProjectDownloadGrant,
+  consumeProjectDownloadGrant,
   saveImage,
   findImage,
   listImages,
@@ -67,7 +69,7 @@ import {
   validateFileContent,
   type AiFilePlanner,
 } from "./files.ts";
-import { findZipFileByExtension } from "./zip.ts";
+import { createStoredZip, findZipFileByExtension } from "./zip.ts";
 import { verifyApkEvidence } from "./apk-evidence.ts";
 import {
   createImageAnalysisService,
@@ -81,7 +83,7 @@ import {
   type ImageGenerationSize,
 } from "./images.ts";
 import { createWebSearchService, WebSearchError, type WebSearchService } from "./web-search.ts";
-import { androidScaffold, launcherIconFiles, normalizeAppName, normalizePackageName, scaffoldBuildWorkflow } from "./scaffold.ts";
+import { androidScaffold, launcherIconFiles, normalizeAppName, normalizePackageName, scaffoldBuildWorkflow, webScaffold } from "./scaffold.ts";
 import { cloudTaskDto, isCloudTaskStatus, validateTaskDescription } from "./tasks.ts";
 import {
   clientIpFromRequest,
@@ -230,7 +232,8 @@ async function handleApiRequestInner(
   }
   const auth = await authenticate(req);
   const browserArtifactDownload = req.method === "GET" && path === "/api/projects/build/artifact" && url.searchParams.has("grant");
-  if (!auth.userId && !browserArtifactDownload) {
+  const browserArchiveDownload = req.method === "GET" && path === "/api/projects/archive" && url.searchParams.has("grant");
+  if (!auth.userId && !browserArtifactDownload && !browserArchiveDownload) {
     sendJson(res, 401, { error: "unauthorized" });
     return;
   }
@@ -238,6 +241,70 @@ async function handleApiRequestInner(
     path.startsWith("/api/") &&
     !applyRateLimit(req, res, deps, selectRateLimitPolicy(path, req.method), auth.userId)
   ) {
+    return;
+  }
+  if (req.method === "GET" && path === "/api/projects/archive") {
+    try {
+      const rawGrant = url.searchParams.get("grant") || "";
+      let userId = String(auth.userId || "");
+      let project: any;
+      if (rawGrant) {
+        const record = consumeProjectDownloadGrant(createHashHex(rawGrant), Date.now());
+        if (!record) throw new ApiRequestError(403, "invalid_download_grant");
+        userId = String(record.userId);
+        project = findProjectById(userId, String(record.projectId));
+      } else {
+        project = requireSelectedProject(userId, deps).project;
+      }
+      if (!project) throw new ApiRequestError(404, "project_not_found");
+      const entries = listProjectFiles(String(project.id)).map((file) => ({
+        filename: String(file.path),
+        content: Buffer.from(String(file.content), "utf8"),
+      }));
+      if (!entries.length) throw new ApiRequestError(409, "no_project_files");
+      const archive = createStoredZip(entries);
+      const filename = `${String(project.repoName || "project").replace(/[^A-Za-z0-9._-]+/g, "-")}.zip`;
+      res.writeHead(200, {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Length": archive.length,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Project-Kind": String(project.kind || "android"),
+      });
+      res.end(archive);
+    } catch (error) {
+      sendGithubError(res, error);
+    }
+    return;
+  }
+  if (req.method === "POST" && path === "/api/projects/archive/link") {
+    try {
+      const { project } = requireSelectedProject(auth.userId, deps);
+      if (!listProjectFiles(String(project.id)).length) throw new ApiRequestError(409, "no_project_files");
+      const grant = randomBytes(32).toString("base64url");
+      const now = Date.now();
+      const expiresIn = 10 * 60 * 1000;
+      const expiresAt = now + expiresIn;
+      saveProjectDownloadGrant({
+        tokenHash: createHashHex(grant),
+        userId: String(auth.userId),
+        projectId: String(project.id),
+        now,
+        expiresAt,
+      });
+      const relativeUrl = `/api/projects/archive?grant=${encodeURIComponent(grant)}`;
+      const base = String(deps.publicBaseUrl || "http://localhost:8080").replace(/\/+$/, "");
+      sendJson(res, 200, {
+        url: base + relativeUrl,
+        downloadUrl: relativeUrl,
+        filename: `${String(project.repoName || "project")}.zip`,
+        expiresAt,
+        expiresIn,
+      });
+    } catch (error) {
+      sendGithubError(res, error);
+    }
     return;
   }
   if (req.method === "GET" && path === "/api/config/readiness") {
@@ -729,6 +796,7 @@ async function handleApiRequestInner(
       const body = await readJson(req);
       const prompt = String(body?.prompt || "").trim();
       if (!prompt || prompt.length > 8_000) throw new ApiRequestError(400, "invalid_app_prompt");
+      const kind = body?.kind === "web" ? "web" : "android";
       let appName: string;
       let packageName: string;
       try {
@@ -759,6 +827,21 @@ async function handleApiRequestInner(
             repoName: repository.name,
             defaultBranch: repository.defaultBranch,
             htmlUrl: repository.htmlUrl,
+            kind,
+            now: Date.now(),
+          });
+          project = findProjectByRepo(auth.userId, repository.fullName);
+        } else if (String(project.kind || "android") !== kind) {
+          saveProject({
+            id: String(project.id),
+            userId: auth.userId,
+            repoId: Number(project.repoId),
+            repoFullName: String(project.repoFullName),
+            repoOwner: String(project.repoOwner),
+            repoName: String(project.repoName),
+            defaultBranch: String(project.defaultBranch),
+            htmlUrl: String(project.htmlUrl),
+            kind,
             now: Date.now(),
           });
           project = findProjectByRepo(auth.userId, repository.fullName);
@@ -772,7 +855,7 @@ async function handleApiRequestInner(
         }
         const repository = await deps.githubService.createRepository(token, {
           name: repositoryName,
-          description: `Android app generated by Cloud OpenCode Builder: ${appName}`,
+          description: `${kind === "web" ? "Web app" : "Android app"} generated by Cloud OpenCode Builder: ${appName}`,
         });
         const projectId = randomUUID();
         saveProject({
@@ -784,6 +867,7 @@ async function handleApiRequestInner(
           repoName: repository.name,
           defaultBranch: repository.defaultBranch,
           htmlUrl: repository.htmlUrl,
+          kind,
           now: Date.now(),
         });
         project = findProjectByRepo(auth.userId, repository.fullName);
@@ -794,15 +878,17 @@ async function handleApiRequestInner(
       const projectId = String(project.id);
       const existingFiles = listProjectFiles(projectId);
       if (!existingFiles.length || body?.replace === true) {
-        const scaffold = androidScaffold({ appName, packageName });
+        const scaffold = kind === "web" ? webScaffold({ appName }) : androidScaffold({ appName, packageName });
         const now = Date.now();
         for (const [filePath, content] of Object.entries(scaffold.files)) {
           saveProjectFile({ projectId, path: filePath, content, now, source: "scaffold" });
         }
       } else {
-        const workflowPath = ".github/workflows/android-build.yml";
+        const workflowPath = kind === "web" ? ".github/workflows/web-test.yml" : ".github/workflows/android-build.yml";
         if (!findProjectFile(projectId, workflowPath)) {
-          saveProjectFile({ projectId, path: workflowPath, content: scaffoldBuildWorkflow(), now: Date.now(), source: "scaffold" });
+          const template = kind === "web" ? webScaffold({ appName }) : androidScaffold({ appName, packageName });
+          const content = template.files[workflowPath];
+          if (content) saveProjectFile({ projectId, path: workflowPath, content, now: Date.now(), source: "scaffold" });
         }
       }
 
@@ -1129,6 +1215,81 @@ async function handleApiRequestInner(
           error: results.length
             ? `${safeGithubError(error)}; partial commits: ${results.map((entry) => `${entry.path}@${entry.sha}`).join(", ")}`
             : safeGithubError(error),
+          now: Date.now(),
+        });
+      }
+      sendGithubError(res, error);
+    }
+    return;
+  }
+  if (req.method === "POST" && path === "/api/projects/pull-request") {
+    const results: any[] = [];
+    let body: any;
+    try {
+      body = await readJson(req);
+      const { token, project } = requireSelectedProject(auth.userId, deps);
+      if (!deps.githubService.getBranch || !deps.githubService.createBranch || !deps.githubService.createPullRequest) {
+        throw new ApiRequestError(501, "github_pull_request_unsupported");
+      }
+      const title = String(body?.title || "Cloud OpenCode changes").trim().slice(0, 200);
+      const description = String(body?.body || "Changes generated by Cloud OpenCode Builder.").trim().slice(0, 8_000);
+      if (!title) throw new ApiRequestError(400, "invalid_request");
+      const dirtyFiles = listProjectFiles(String(project.id), true);
+      if (!dirtyFiles.length) throw new ApiRequestError(400, "no_changes");
+      const owner = String(project.repoOwner);
+      const repo = String(project.repoName);
+      const base = String(project.defaultBranch);
+      const baseBranch = await deps.githubService.getBranch(token, { owner, repo, branch: base });
+      const branch = `cloud-open-code/${Date.now()}-${randomBytes(3).toString("hex")}`;
+      await deps.githubService.createBranch(token, { owner, repo, branch, sha: baseBranch.sha });
+      for (const file of dirtyFiles) {
+        const filePath = String(file.path);
+        const existing = await deps.githubService.getFile(token, { owner, repo, path: filePath, branch });
+        const commit = await deps.githubService.upsertFile(token, {
+          owner,
+          repo,
+          path: filePath,
+          content: String(file.content),
+          message: title,
+          branch,
+          sha: existing?.sha ?? null,
+        });
+        results.push({ path: filePath, sha: commit.sha, htmlUrl: commit.htmlUrl });
+      }
+      const pullRequest = await deps.githubService.createPullRequest(token, {
+        owner,
+        repo,
+        title,
+        body: description,
+        head: branch,
+        base,
+      });
+      for (const file of results) markProjectFileCommitted(String(project.id), file.path, Date.now());
+      recordProjectCommit({
+        id: randomUUID(),
+        projectId: String(project.id),
+        status: "success",
+        commitSha: results[0]?.sha ?? null,
+        message: `${title} (${pullRequest.url})`,
+        error: null,
+        now: Date.now(),
+      });
+      sendJson(res, 201, {
+        status: "success",
+        branch,
+        pullRequest,
+        files: results,
+      });
+    } catch (error) {
+      const project = findSelectedProject(auth.userId);
+      if (project) {
+        recordProjectCommit({
+          id: randomUUID(),
+          projectId: String(project.id),
+          status: "failed",
+          commitSha: results[0]?.sha ?? null,
+          message: String(body?.title || "Pull request").slice(0, 200),
+          error: safeGithubError(error),
           now: Date.now(),
         });
       }
@@ -1953,7 +2114,7 @@ function safeGithubError(error: unknown): string {
   if (error instanceof ApiRequestError) return error.code;
   const candidate = error as { code?: unknown; message?: unknown };
   const isSafeCode = (value: unknown): value is string =>
-    typeof value === "string" && (SAFE_ERROR_CODES.has(value) || /^(github_|repository_|file_|workflow_|invalid_ai_|unsupported_file_)/.test(value));
+    typeof value === "string" && (SAFE_ERROR_CODES.has(value) || /^(github_|repository_|file_|workflow_|branch_|pull_request_|invalid_ai_|unsupported_file_)/.test(value));
   if (isSafeCode(candidate?.code)) return candidate.code;
   if (isSafeCode(candidate?.message)) return candidate.message;
   return "internal_error";
@@ -2118,6 +2279,7 @@ function projectDto(project: any | undefined): Record<string, unknown> | null {
     repoName: String(project.repoName),
     defaultBranch: String(project.defaultBranch),
     htmlUrl: String(project.htmlUrl),
+    kind: String(project.kind || "android"),
   };
 }
 

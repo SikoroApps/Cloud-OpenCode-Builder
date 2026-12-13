@@ -11,7 +11,8 @@ import type { ApiDependencies } from "../src/http.ts";
 import { createApiHandler } from "../src/http.ts";
 import { GithubServiceError, type GithubService } from "../src/github.ts";
 import type { AiFilePlanner } from "../src/files.ts";
-import { claimNextCloudTask, findCloudTaskById, findCloudTask } from "../src/db.ts";
+import { claimNextCloudTask, findCloudTaskById, findCloudTask, findProjectByRepo, listProjectFiles } from "../src/db.ts";
+import { createDevelopmentTaskExecutor } from "../src/task-executor.ts";
 import { makeStoredZip } from "./test-zip.ts";
 
 process.env.CLOUD_DB_PATH = join(mkdtempSync(join(tmpdir(), "co-app-builder-")), "test.sqlite");
@@ -32,9 +33,11 @@ function githubConfig(): GithubConfig {
 }
 
 interface FakeState {
-  committed: { path: string; content: string }[];
+  committed: { path: string; content: string; branch?: string }[];
   dispatched: boolean;
   runCreatedAt: number;
+  branches: { branch: string; sha: string }[];
+  pullRequests: { title: string; head: string; base: string }[];
 }
 
 function fakeService(state: FakeState): GithubService {
@@ -74,9 +77,20 @@ function fakeService(state: FakeState): GithubService {
     async getFile() {
       return null;
     },
-    async upsertFile(_token: string, input: { path: string; content: string }) {
-      state.committed.push({ path: input.path, content: input.content });
+    async upsertFile(_token: string, input: { path: string; content: string; branch: string }) {
+      state.committed.push({ path: input.path, content: input.content, branch: input.branch });
       return { sha: `sha-${input.path.length}`, htmlUrl: `https://github.com/octocat/app/blob/main/${input.path}` };
+    },
+    async getBranch(_token: string, input: { branch: string }) {
+      return { name: input.branch, sha: "base-branch-sha" };
+    },
+    async createBranch(_token: string, input: { branch: string; sha: string }) {
+      state.branches.push({ branch: input.branch, sha: input.sha });
+      return { name: input.branch, sha: input.sha };
+    },
+    async createPullRequest(_token: string, input: { title: string; head: string; base: string }) {
+      state.pullRequests.push({ title: input.title, head: input.head, base: input.base });
+      return { number: 7, url: "https://github.com/octocat/app/pull/7" };
     },
     async dispatchWorkflow() {
       state.dispatched = true;
@@ -151,7 +165,7 @@ async function connectGithub(baseUrl: string, auth: Record<string, string>): Pro
 }
 
 test("prompt creates a repository, durable task and cloud build; APK is resolved without a manual artifact ID", async () => {
-  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0 };
+  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0, branches: [], pullRequests: [] };
   const deps = dependencies(fakeService(state));
   const server = await startServer(deps);
   try {
@@ -243,7 +257,7 @@ test("prompt creates a repository, durable task and cloud build; APK is resolved
 });
 
 test("a revoked GitHub token is reported as reconnection, never as a Cloud session 401", async () => {
-  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0 };
+  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0, branches: [], pullRequests: [] };
   const service = fakeService(state);
   service.listRepositories = async () => {
     throw new GithubServiceError("repository_list_failed", 401);
@@ -255,6 +269,117 @@ test("a revoked GitHub token is reported as reconnection, never as a Cloud sessi
     const response = await fetch(`${server.baseUrl}/api/github/repositories`, { headers: auth });
     assert.equal(response.status, 409);
     assert.deepEqual(await response.json(), { error: "github_reconnect_required" });
+  } finally {
+    await server.close();
+  }
+});
+
+test("web app jobs scaffold a runnable site and skip the Android build", async () => {
+  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0, branches: [], pullRequests: [] };
+  const server = await startServer(dependencies(fakeService(state)));
+  try {
+    const auth = await register(server.baseUrl);
+    await connectGithub(server.baseUrl, auth);
+    const created = await fetch(`${server.baseUrl}/api/app-builder/jobs`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ kind: "web", prompt: "Build a portfolio website", appName: "Portfolio" }),
+    });
+    assert.equal(created.status, 201);
+    const job = await created.json();
+    assert.equal(job.project.kind, "web");
+    assert.equal(job.task.kind, "build_app");
+
+    const files = listProjectFiles(String(job.project.id)).map((file) => String(file.path));
+    assert.ok(files.includes("index.html"));
+    assert.ok(files.includes("src/app.js"));
+    assert.ok(files.includes("tests/app.test.mjs"));
+    assert.ok(files.includes(".github/workflows/web-test.yml"));
+    assert.equal(files.some((path) => path.endsWith("AndroidManifest.xml")), false);
+
+    const claimed = claimNextCloudTask("worker-web", Date.now(), 30_000);
+    assert.ok(claimed);
+    let buildApplied = false;
+    const executor = createDevelopmentTaskExecutor({
+      codingEngine: "ai",
+      aiFilePlanner: (async () => ({
+        model: "test-model",
+        operations: [{ path: "src/app.js", content: "export const greeting = (name) => `Hi ${name}`;" }],
+      })) as AiFilePlanner,
+      appBuildApplier: async () => {
+        buildApplied = true;
+        throw new Error("Android build must not run for a web project");
+      },
+    });
+    const outcome = await executor.execute(claimed, {
+      signal: new AbortController().signal,
+      updateProgress: () => {},
+    });
+    const result = JSON.parse(outcome.result);
+    assert.equal(result.projectKind, "web");
+    assert.equal(result.webProject, true);
+    assert.equal(result.buildId, null);
+    assert.equal(buildApplied, false);
+
+    const linkResponse = await fetch(`${server.baseUrl}/api/projects/archive/link`, {
+      method: "POST",
+      headers: auth,
+      body: "{}",
+    });
+    assert.equal(linkResponse.status, 200);
+    const link = await linkResponse.json();
+    assert.match(link.downloadUrl, /^\/api\/projects\/archive\?grant=/);
+    const zipResponse = await fetch(link.url);
+    assert.equal(zipResponse.status, 200);
+    assert.equal(zipResponse.headers.get("content-type"), "application/zip");
+    assert.equal(zipResponse.headers.get("x-project-kind"), "web");
+    const bytes = Buffer.from(await zipResponse.arrayBuffer());
+    assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+    const reused = await fetch(link.url);
+    assert.equal(reused.status, 403);
+  } finally {
+    await server.close();
+  }
+});
+
+test("pull request route commits dirty files to a new branch", async () => {
+  const state: FakeState = { committed: [], dispatched: false, runCreatedAt: 0, branches: [], pullRequests: [] };
+  const server = await startServer(dependencies(fakeService(state)));
+  try {
+    const auth = await register(server.baseUrl);
+    await connectGithub(server.baseUrl, auth);
+    const created = await fetch(`${server.baseUrl}/api/app-builder/jobs`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ kind: "web", prompt: "Build a small site", appName: "Small Site" }),
+    });
+    assert.equal(created.status, 201);
+
+    const response = await fetch(`${server.baseUrl}/api/projects/pull-request`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ title: "Add web project", body: "Generated by test" }),
+    });
+    assert.equal(response.status, 201);
+    const result = await response.json();
+    assert.match(result.branch, /^cloud-open-code\//);
+    assert.equal(result.pullRequest.number, 7);
+    assert.equal(result.pullRequest.url, "https://github.com/octocat/app/pull/7");
+    assert.equal(state.branches.length, 1);
+    assert.equal(state.branches[0].sha, "base-branch-sha");
+    assert.equal(state.pullRequests.length, 1);
+    assert.equal(state.pullRequests[0].head, result.branch);
+    assert.equal(state.pullRequests[0].base, "main");
+    assert.ok(state.committed.length > 0);
+    assert.ok(state.committed.every((entry) => entry.branch === result.branch));
+
+    const again = await fetch(`${server.baseUrl}/api/projects/pull-request`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ title: "Add web project" }),
+    });
+    assert.equal(again.status, 400);
+    assert.deepEqual(await again.json(), { error: "no_changes" });
   } finally {
     await server.close();
   }

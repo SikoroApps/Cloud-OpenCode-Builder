@@ -46,7 +46,7 @@ interface CloudApiClient {
     fun editMessage(token: String, conversationId: String, messageId: Long, content: String, model: String?, customInstructions: String?): Result<CloudChatResponse>
     fun listProjects(token: String): Result<List<GithubProject>>
     fun githubOAuthStart(token: String): Result<GithubOAuthStart>
-    fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String? = null): Result<AppBuildJob>
+    fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String? = null, kind: String = "android"): Result<AppBuildJob>
     fun getTask(token: String, taskId: String): Result<CloudTask>
     fun githubStatus(token: String): Result<GithubStatus>
     fun githubDisconnect(token: String): Result<GithubDisconnectResult>
@@ -59,6 +59,8 @@ interface CloudApiClient {
     fun saveProjectFile(token: String, path: String, content: String): Result<ProjectFile>
     fun aiEditFiles(token: String, instruction: String): Result<AiFilePlanResult>
     fun commitProject(token: String, message: String): Result<ProjectCommitResult>
+    fun projectArchiveLink(token: String): Result<ProjectArchiveLink>
+    fun createProjectPullRequest(token: String, title: String, body: String): Result<ProjectPullRequestResult>
     fun projectCommits(token: String): Result<List<ProjectCommit>>
     fun createBuildWorkflow(token: String): Result<ProjectFile>
     fun startBuild(token: String, workflowPath: String, ref: String): Result<ProjectBuild>
@@ -453,11 +455,12 @@ class CloudApiClientImpl(
         )
     }
 
-    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?): Result<AppBuildJob> = runCatching {
+    override fun createAppBuildJob(token: String, prompt: String, appName: String, packageName: String, repoFullName: String?, kind: String): Result<AppBuildJob> = runCatching {
         val body = JSONObject()
             .put("prompt", prompt)
             .put("appName", appName)
             .put("packageName", packageName)
+            .put("kind", if (kind == "web") "web" else "android")
         if (!repoFullName.isNullOrBlank()) body.put("repoFullName", repoFullName)
         val response = request("POST", "/api/app-builder/jobs", token, body)
         val projectJson = response.optJSONObject("project")
@@ -567,6 +570,38 @@ class CloudApiClientImpl(
             ))
         }
         ProjectCommitResult(response.optString("status"), response.optString("commitId"), files)
+    }
+
+    override fun projectArchiveLink(token: String): Result<ProjectArchiveLink> = runCatching {
+        val response = request("POST", "/api/projects/archive/link", token, JSONObject())
+        ProjectArchiveLink(
+            url = response.optString("url"),
+            downloadUrl = response.optString("downloadUrl"),
+            filename = response.optString("filename"),
+            expiresAt = response.optLong("expiresAt"),
+            expiresIn = response.optLong("expiresIn"),
+        )
+    }
+
+    override fun createProjectPullRequest(token: String, title: String, body: String): Result<ProjectPullRequestResult> = runCatching {
+        val payload = JSONObject().put("title", title).put("body", body)
+        val response = request("POST", "/api/projects/pull-request", token, payload)
+        val pr = response.optJSONObject("pullRequest") ?: throw CloudApiError.Network("pull request response missing")
+        val files = ArrayList<String>()
+        val array = response.optJSONArray("files")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.optString("path")?.takeIf { it.isNotBlank() }?.let(files::add)
+            }
+        }
+        ProjectPullRequestResult(
+            branch = response.optString("branch"),
+            pullRequest = ProjectPullRequest(
+                number = pr.optInt("number"),
+                url = pr.optString("url"),
+            ),
+            files = files,
+        )
     }
 
     override fun projectCommits(token: String): Result<List<ProjectCommit>> = runCatching {
@@ -1086,6 +1121,7 @@ class CloudApiClientImpl(
         repoName = json.optString("repoName"),
         defaultBranch = json.optString("defaultBranch"),
         htmlUrl = json.optString("htmlUrl"),
+        kind = json.optString("kind", "android"),
     )
 
     private fun stringArray(array: org.json.JSONArray?): List<String> {

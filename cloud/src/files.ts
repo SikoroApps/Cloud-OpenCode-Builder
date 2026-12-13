@@ -14,6 +14,7 @@ export type AiFilePlanner = (input: { instruction: string; files: { path: string
 
 const ALLOWED_EXTENSIONS = [
   ".kt", ".kts", ".xml", ".gradle", ".properties", ".md", ".json", ".gitignore", ".txt", ".yml", ".yaml",
+  ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".svg", ".webmanifest",
 ];
 const MAX_FILE_BYTES = 200_000;
 
