@@ -60,8 +60,39 @@ export interface AiCompletionOutcome {
   error?: AiError;
 }
 
+export interface AiStreamOutcome {
+  result?: { content: string; finishReason: string };
+  error?: AiError;
+}
+
+export function candidateForModel(model: string | null | undefined): FallbackCandidate | null {
+  const id = String(model || "").trim();
+  if (!id) return null;
+  const known = [...OPENROUTER_FREE_MODELS, ...OPENCODE_FREE_MODELS].find((candidate) => candidate.id === id);
+  if (known) return known;
+  // OpenRouter's free tier is explicitly marked with the `:free` suffix. Never
+  // infer a paid model from a caller-supplied identifier.
+  if (id.startsWith("openrouter/") && id.endsWith(":free")) {
+    const modelID = id.slice("openrouter/".length);
+    if (modelID.length > 3 && !/\s/.test(modelID)) {
+      return { id, kind: "openrouter", providerID: "openrouter", modelID };
+    }
+  }
+  return null;
+}
+
+export function isAllowedChatModel(model: string | null | undefined): boolean {
+  return !model || candidateForModel(model) !== null;
+}
+
 export function createAiProvider(candidate: FallbackCandidate, maxTokens?: number): {
   complete(input: { candidate: FallbackCandidate; messages: { role: string; content: string }[]; signal?: AbortSignal }): Promise<AiCompletionOutcome>;
+  stream?(input: {
+    candidate: FallbackCandidate;
+    messages: { role: string; content: string }[];
+    signal?: AbortSignal;
+    onDelta: (delta: string) => void;
+  }): Promise<AiStreamOutcome>;
 } {
   return candidate.kind === "openrouter"
     ? createOpenRouterProvider({ maxTokens })
@@ -77,6 +108,8 @@ export async function runAiFallback(input: {
   backoffMs?: number;
   attemptTimeoutMs?: number;
   maxTokens?: number;
+  /** Free model chosen by the user. It is tried first, then the normal free chain. */
+  preferredModel?: string | null;
 }): Promise<AiRunResult> {
   if (process.env.CLOUD_AI_STUB === "1") {
     const lastUser = [...input.messages].reverse().find((message) => message.role === "user");
@@ -88,11 +121,15 @@ export async function runAiFallback(input: {
     };
   }
   const discoveredOpenRouter = input.providerFor ? [] : await discoverOpenRouterFreeModels();
-  const fallbackChain = [
+  const baseChain = [
     ...OPENROUTER_FREE_MODELS,
     ...discoveredOpenRouter.filter((candidate) => !OPENROUTER_FREE_MODELS.some((existing) => existing.id === candidate.id)),
     ...OPENCODE_FREE_MODELS,
   ];
+  const preferred = candidateForModel(input.preferredModel);
+  const fallbackChain = preferred
+    ? [preferred, ...baseChain.filter((candidate) => candidate.id !== preferred.id)]
+    : baseChain;
   const maxAttempts = Math.max(1, Math.min(input.maxAttempts ?? fallbackChain.length, fallbackChain.length));
   const attempts: AiAttemptResult[] = [];
   const providerFor = input.providerFor ?? ((candidate: FallbackCandidate) => createAiProvider(candidate, input.maxTokens));
@@ -128,6 +165,87 @@ export async function runAiFallback(input: {
     if (!next || !isEligibleError(error as AiError) || input.signal?.aborted) break;
     const delay = Math.min(MAX_BACKOFF_MS, backoffMs * 2 ** index);
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  const fallbackError: AiError = { message: "ai_fallback_exhausted", status: 503, kind: "ai_fallback_exhausted", attempts };
+  throw Object.assign(new Error("AI model fallback exhausted"), { name: "AiModelFallbackError", ...fallbackError });
+}
+
+export async function runAiFallbackStreaming(input: {
+  messages: { role: string; content: string }[];
+  signal?: AbortSignal;
+  preferredModel?: string | null;
+  onDelta: (delta: string) => void;
+  maxTokens?: number;
+  attemptTimeoutMs?: number;
+}): Promise<AiRunResult> {
+  if (process.env.CLOUD_AI_STUB === "1") {
+    const lastUser = [...input.messages].reverse().find((message) => message.role === "user");
+    const content = `STUB:${lastUser?.content ?? ""}`;
+    input.onDelta(content);
+    return { model: "stub/local-test", content, finishReason: "stop", attempts: [] };
+  }
+
+  const discoveredOpenRouter = await discoverOpenRouterFreeModels();
+  const baseChain = [
+    ...OPENROUTER_FREE_MODELS,
+    ...discoveredOpenRouter.filter((candidate) => !OPENROUTER_FREE_MODELS.some((existing) => existing.id === candidate.id)),
+    ...OPENCODE_FREE_MODELS,
+  ];
+  const preferred = candidateForModel(input.preferredModel);
+  const chain = preferred ? [preferred, ...baseChain.filter((candidate) => candidate.id !== preferred.id)] : baseChain;
+  const attemptTimeoutMs = Math.max(1, input.attemptTimeoutMs ?? 180_000);
+  const attempts: AiAttemptResult[] = [];
+
+  for (const candidate of chain) {
+    if (input.signal?.aborted) {
+      throw Object.assign(new Error("generation stopped"), { name: "AiGenerationStopped", kind: "stopped", status: 499, attempts });
+    }
+    const timeout = AbortSignal.timeout(attemptTimeoutMs);
+    const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+    const provider = createAiProvider(candidate, input.maxTokens);
+    let emitted = false;
+    const onDelta = (delta: string) => {
+      if (!delta) return;
+      emitted = true;
+      input.onDelta(delta);
+    };
+    try {
+      const outcome = provider.stream
+        ? await provider.stream({ candidate, messages: input.messages, signal, onDelta })
+        : await provider.complete({ candidate, messages: input.messages, signal }).then((result) => {
+            if (result.result) onDelta(result.result.content);
+            return result;
+          });
+      if (outcome.result) {
+        attempts.push({ model: candidate.id, content: outcome.result.content, finishReason: outcome.result.finishReason });
+        return { model: candidate.id, content: outcome.result.content, finishReason: outcome.result.finishReason, attempts };
+      }
+      attempts.push({ model: candidate.id, content: "", finishReason: "error" });
+      if (emitted) {
+        throw Object.assign(new Error("AI stream failed after content was emitted"), {
+          name: "AiStreamInterrupted",
+          kind: "stream_interrupted",
+          status: 502,
+          attempts,
+        });
+      }
+      if (!isEligibleError(outcome.error as AiError) || input.signal?.aborted) break;
+    } catch (error) {
+      if (input.signal?.aborted) {
+        throw Object.assign(new Error("generation stopped"), { name: "AiGenerationStopped", kind: "stopped", status: 499, attempts });
+      }
+      if (emitted) {
+        throw Object.assign(new Error("AI stream failed after content was emitted"), {
+          name: "AiStreamInterrupted",
+          kind: "stream_interrupted",
+          status: 502,
+          attempts,
+          cause: error,
+        });
+      }
+      attempts.push({ model: candidate.id, content: "", finishReason: "error" });
+    }
   }
 
   const fallbackError: AiError = { message: "ai_fallback_exhausted", status: 503, kind: "ai_fallback_exhausted", attempts };

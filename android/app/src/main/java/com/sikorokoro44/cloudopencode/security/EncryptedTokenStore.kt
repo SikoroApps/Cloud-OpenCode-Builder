@@ -3,6 +3,7 @@ package com.sikorokoro44.cloudopencode.security
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.sikorokoro44.cloudopencode.BuildConfig
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -16,13 +17,23 @@ class EncryptedTokenStore(private val context: Context) {
 
     fun save(token: String) {
         // commit() makes the token durable before the app can show an authenticated screen.
-        prefs.edit().putString("token", encrypt(token)).commit()
+        prefs.edit()
+            .putString("token", encrypt(token))
+            .putString("base_url", BuildConfig.CLOUD_BASE_URL)
+            .commit()
     }
 
-    fun load(): String? = decrypt(prefs.getString("token", null))
+    fun load(): String? {
+        val savedBaseUrl = prefs.getString("base_url", null)
+        if (savedBaseUrl != null && savedBaseUrl != BuildConfig.CLOUD_BASE_URL) {
+            clear()
+            return null
+        }
+        return decrypt(prefs.getString("token", null))
+    }
 
     fun clear() {
-        prefs.edit().remove("token").commit()
+        prefs.edit().remove("token").remove("base_url").commit()
     }
 
     private fun encrypt(plain: String): String {

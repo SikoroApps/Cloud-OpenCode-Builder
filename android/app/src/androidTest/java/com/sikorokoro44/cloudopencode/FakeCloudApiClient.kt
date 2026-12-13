@@ -7,7 +7,10 @@ import com.sikorokoro44.cloudopencode.data.network.AppBuildJob
 import com.sikorokoro44.cloudopencode.data.network.AutoApkDelivery
 import com.sikorokoro44.cloudopencode.data.network.BuildArtifact
 import com.sikorokoro44.cloudopencode.data.network.BuildLogSummary
+import com.sikorokoro44.cloudopencode.data.network.ChatAttachmentDto
 import com.sikorokoro44.cloudopencode.data.network.ChatMessageDto
+import com.sikorokoro44.cloudopencode.data.network.ChatStreamEvent
+import com.sikorokoro44.cloudopencode.data.network.ChatStreamHandle
 import com.sikorokoro44.cloudopencode.data.network.CloudApiClient
 import com.sikorokoro44.cloudopencode.data.network.CloudApiError
 import com.sikorokoro44.cloudopencode.data.network.CloudChatResponse
@@ -17,6 +20,8 @@ import com.sikorokoro44.cloudopencode.data.network.CloudTask
 import com.sikorokoro44.cloudopencode.data.network.CloudToken
 import com.sikorokoro44.cloudopencode.data.network.CloudUser
 import com.sikorokoro44.cloudopencode.data.network.ConfigReadiness
+import com.sikorokoro44.cloudopencode.data.network.ConversationDto
+import com.sikorokoro44.cloudopencode.data.network.ConversationSummaryDto
 import com.sikorokoro44.cloudopencode.data.network.GithubDisconnectResult
 import com.sikorokoro44.cloudopencode.data.network.GithubOAuthStart
 import com.sikorokoro44.cloudopencode.data.network.GithubProject
@@ -29,6 +34,7 @@ import com.sikorokoro44.cloudopencode.data.network.ProjectCommit
 import com.sikorokoro44.cloudopencode.data.network.ProjectCommitResult
 import com.sikorokoro44.cloudopencode.data.network.ProjectFile
 import com.sikorokoro44.cloudopencode.data.network.ReleaseTemplate
+import com.sikorokoro44.cloudopencode.data.network.UserSettingsDto
 import com.sikorokoro44.cloudopencode.data.network.WebSearchResponse
 
 class FakeCloudApiClient : CloudApiClient {
@@ -76,6 +82,107 @@ class FakeCloudApiClient : CloudApiClient {
 
     override fun logout(token: String) = Result.success(Unit)
     override fun history(token: String, sessionKey: String) = Result.success(emptyList<ChatMessageDto>())
+
+    private fun conversationSummary(id: String = "conv-1", title: String = "New conversation") = ConversationSummaryDto(
+        id = id,
+        title = title,
+        projectId = null,
+        model = null,
+        customInstructions = null,
+        pinned = false,
+        messageCount = 0,
+        createdAt = 1L,
+        updatedAt = 1L,
+        lastMessageAt = 1L,
+    )
+
+    override fun listConversations(token: String, query: String): Result<List<ConversationSummaryDto>> =
+        Result.success(listOf(conversationSummary()))
+
+    override fun createConversation(
+        token: String,
+        title: String?,
+        projectId: String?,
+        model: String?,
+        customInstructions: String?,
+    ): Result<ConversationSummaryDto> = Result.success(conversationSummary(title = title ?: "New conversation"))
+
+    override fun getConversation(token: String, conversationId: String): Result<ConversationDto> =
+        Result.success(
+            ConversationDto(
+                id = conversationId,
+                title = "New conversation",
+                projectId = null,
+                model = null,
+                customInstructions = null,
+                pinned = false,
+                messageCount = 0,
+                createdAt = 1L,
+                updatedAt = 1L,
+                lastMessageAt = 1L,
+                messages = emptyList(),
+            ),
+        )
+
+    override fun updateConversation(
+        token: String,
+        conversationId: String,
+        title: String?,
+        model: String?,
+        customInstructions: String?,
+        projectId: String?,
+        pinned: Boolean?,
+    ): Result<ConversationSummaryDto> = Result.success(conversationSummary(conversationId, title ?: "New conversation"))
+
+    override fun deleteConversation(token: String, conversationId: String): Result<Unit> = Result.success(Unit)
+    override fun exportConversation(token: String, conversationId: String, format: String): Result<String> =
+        Result.success("# New conversation\n\nExport")
+
+    override fun getSettings(token: String): Result<UserSettingsDto> =
+        Result.success(UserSettingsDto("user-1", null, null, "dark", false, 1L))
+
+    override fun saveSettings(
+        token: String,
+        defaultModel: String?,
+        customInstructions: String?,
+        theme: String?,
+        webSearch: Boolean,
+    ): Result<UserSettingsDto> = Result.success(
+        UserSettingsDto("user-1", defaultModel, customInstructions, theme ?: "dark", webSearch, 1L),
+    )
+
+    override fun streamChat(
+        token: String,
+        conversationId: String?,
+        content: String,
+        webSearch: Boolean,
+        model: String?,
+        customInstructions: String?,
+        attachments: List<ChatAttachmentDto>,
+        projectId: String?,
+        onEvent: (ChatStreamEvent) -> Unit,
+    ): Result<ChatStreamHandle> = Result.failure(CloudApiError.Network("streaming is not used by the fake client"))
+
+    override fun stopChat(token: String, requestId: String): Result<Boolean> = Result.success(false)
+
+    override fun regenerate(
+        token: String,
+        conversationId: String,
+        model: String?,
+        customInstructions: String?,
+        webSearch: Boolean,
+    ): Result<CloudChatResponse> = Result.success(CloudChatResponse(null, null, null))
+
+    override fun editMessage(
+        token: String,
+        conversationId: String,
+        messageId: Long,
+        content: String,
+        model: String?,
+        customInstructions: String?,
+    ): Result<CloudChatResponse> = Result.success(CloudChatResponse(null, null, null))
+
+    override fun listProjects(token: String): Result<List<GithubProject>> = Result.success(emptyList())
     override fun githubStatus(token: String) = Result.success(
         GithubStatus(
             configured = true,

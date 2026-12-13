@@ -14,7 +14,7 @@ class BuildConfigurationTest {
 
     @Test
     fun versionNameIsSet() {
-        assertEquals("0.2.0", BuildConfig.VERSION_NAME)
+        assertTrue(BuildConfig.VERSION_NAME.matches(Regex("\\d+\\.\\d+\\.\\d+")))
     }
 
     @Test

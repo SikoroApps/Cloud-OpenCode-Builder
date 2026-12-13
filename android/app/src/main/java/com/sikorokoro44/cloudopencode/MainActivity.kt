@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -32,8 +33,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         handleOAuthCallback(intent)
         setContent { CloudOpenCodeApp(viewModel) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Browsers on some Android Go devices do not return through the custom-scheme
+        // callback, so refresh GitHub state when the user comes back to the app.
+        viewModel.onAppResumed()
     }
 
     override fun onNewIntent(intent: Intent) {

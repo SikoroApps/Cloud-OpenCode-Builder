@@ -51,6 +51,12 @@ export async function discoverOpenRouterFreeModels(options: OpenRouterCatalogOpt
 
 export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}): {
   complete(input: { candidate: FallbackCandidate; messages: { role: string; content: string }[]; signal?: AbortSignal }): Promise<{ result: { content: string; finishReason: string } } | { error: { message: string; status?: number; kind?: string } }>;
+  stream(input: {
+    candidate: FallbackCandidate;
+    messages: { role: string; content: string }[];
+    signal?: AbortSignal;
+    onDelta: (delta: string) => void;
+  }): Promise<{ result: { content: string; finishReason: string } } | { error: { message: string; status?: number; kind?: string } }>;
 } {
   const config = loadConfig();
   const apiKey = options.apiKey !== undefined ? options.apiKey : config.openRouterApiKey;
@@ -93,6 +99,88 @@ export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}
       }
       const content = String(body?.choices?.[0]?.message?.content ?? "");
       const finishReason = String(body?.choices?.[0]?.finish_reason ?? "stop");
+      return { result: { content, finishReason } };
+    },
+
+    async stream({ candidate, messages, signal, onDelta }) {
+      if (!apiKey) {
+        return { error: { message: "openrouter_api_key_not_configured", status: 401, kind: "unauthorized" } };
+      }
+      const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        signal,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": appUrl,
+          "X-Title": appName,
+        },
+        body: JSON.stringify({
+          model: candidate.modelID,
+          messages: messages.map((message) => ({
+            role: message.role === "assistant" ? "assistant" : message.role === "system" ? "system" : "user",
+            content: message.content,
+          })),
+          max_tokens: maxTokens,
+          stream: true,
+        }),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        let body: any = {};
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = {};
+        }
+        return {
+          error: {
+            message: String(body?.error?.message || body?.message || "openrouter_provider_error"),
+            status: response.status,
+            kind: String(body?.error?.code || body?.error?.type || "provider_error"),
+          },
+        };
+      }
+      if (!response.body) {
+        return { error: { message: "openrouter_stream_missing", status: 502, kind: "unavailable" } };
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let content = "";
+      let finishReason = "stop";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newline = buffer.indexOf("\n");
+          while (newline >= 0) {
+            const line = buffer.slice(0, newline).trim();
+            buffer = buffer.slice(newline + 1);
+            if (line.startsWith("data:")) {
+              const data = line.slice(5).trim();
+              if (data && data !== "[DONE]") {
+                try {
+                  const payload = JSON.parse(data) as any;
+                  const choice = payload?.choices?.[0];
+                  const delta = String(choice?.delta?.content ?? "");
+                  if (delta) {
+                    content += delta;
+                    onDelta(delta);
+                  }
+                  if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+                } catch {
+                  // Ignore a malformed keep-alive or partial provider event.
+                }
+              }
+            }
+            newline = buffer.indexOf("\n");
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
       return { result: { content, finishReason } };
     },
   };
