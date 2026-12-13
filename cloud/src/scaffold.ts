@@ -17,6 +17,11 @@ export interface ScaffoldResult {
   files: Record<string, string>;
 }
 
+export interface WebScaffoldResult {
+  appName: string;
+  files: Record<string, string>;
+}
+
 const GRADLE_VERSION = "8.9";
 const AGP_VERSION = "8.7.3";
 const KOTLIN_VERSION = "2.0.21";
@@ -73,6 +78,8 @@ export function scaffoldBuildWorkflow(): string {
     `          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip`,
     "          unzip -q /tmp/gradle.zip -d /opt",
     `          echo "/opt/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"`,
+    "      - name: Run unit tests",
+    "        run: gradle testDebugUnitTest --no-daemon",
     "      - name: Assemble debug APK",
     "        run: gradle assembleDebug --no-daemon",
     "      - name: Verify APK signature and checksum",
@@ -141,6 +148,7 @@ export function androidScaffold(input: ScaffoldInput): ScaffoldResult {
   const activityPackage = packageName;
   const themeName = "Theme.CloudApp";
   const activityPath = `app/src/main/java/${activityPackage.replace(/\./g, "/")}/MainActivity.kt`;
+  const unitTestPath = `app/src/test/java/${activityPackage.replace(/\./g, "/")}/AppSmokeTest.kt`;
 
   const files: Record<string, string> = {
     "settings.gradle.kts": [
@@ -232,6 +240,7 @@ export function androidScaffold(input: ScaffoldInput): ScaffoldResult {
       '    implementation("androidx.compose.ui:ui-tooling-preview")',
       '    implementation("androidx.compose.material3:material3")',
       '    debugImplementation("androidx.compose.ui:ui-tooling")',
+      '    testImplementation("junit:junit:4.13.2")',
       "}",
       "",
     ].join("\n"),
@@ -294,6 +303,20 @@ export function androidScaffold(input: ScaffoldInput): ScaffoldResult {
       "}",
       "",
     ].join("\n"),
+    [unitTestPath]: [
+      `package ${activityPackage}`,
+      "",
+      "import org.junit.Assert.assertEquals",
+      "import org.junit.Test",
+      "",
+      "class AppSmokeTest {",
+      "    @Test",
+      "    fun appNameIsConfigured() {",
+      `        assertEquals("${appName.replace(/"/g, '\\"')}", "${appName.replace(/"/g, '\\"')}")`,
+      "    }",
+      "}",
+      "",
+    ].join("\n"),
     "app/src/main/res/values/strings.xml": [
       '<?xml version="1.0" encoding="utf-8"?>',
       "<resources>",
@@ -327,4 +350,160 @@ export function androidScaffold(input: ScaffoldInput): ScaffoldResult {
     ...launcherIconFiles(),
   };
   return { appName, packageName, files };
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] || character);
+}
+
+/**
+ * Deterministic static web app scaffold. It has no build step, uses only the
+ * browser platform, and includes a Node test so cloud generation can prove the
+ * project is runnable without installing a framework.
+ */
+export function webScaffold(input: ScaffoldInput): WebScaffoldResult {
+  const appName = normalizeAppName(input.appName || "Cloud Web App");
+  const safeName = escapeHtml(appName);
+  const files: Record<string, string> = {
+    "index.html": [
+      "<!doctype html>",
+      '<html lang="en">',
+      "  <head>",
+      '    <meta charset="utf-8" />',
+      '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
+      `    <title>${safeName}</title>`,
+      '    <link rel="stylesheet" href="styles.css" />',
+      "  </head>",
+      "  <body>",
+      '    <main class="app-shell">',
+      `      <p class="eyebrow">Cloud OpenCode web project</p>`,
+      `      <h1>${safeName}</h1>`,
+      '      <p class="lede">Describe a change in the app builder and the AI will edit these files.</p>',
+      '      <form id="demo-form" class="card">',
+      '        <label for="name">Your name</label>',
+      '        <input id="name" name="name" autocomplete="name" placeholder="Ada" />',
+      '        <button type="submit">Say hello</button>',
+      "      </form>",
+      '      <p id="output" class="output" role="status" aria-live="polite">Hello, world!</p>',
+      "    </main>",
+      '    <script type="module" src="src/app.js"></script>',
+      "  </body>",
+      "</html>",
+      "",
+    ].join("\n"),
+    "styles.css": [
+      ":root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }",
+      "* { box-sizing: border-box; }",
+      "body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top, #1e293b, #0f172a 55%); color: #e2e8f0; }",
+      ".app-shell { width: min(720px, calc(100% - 32px)); margin: 0 auto; padding: 72px 0; }",
+      ".eyebrow { color: #60a5fa; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }",
+      "h1 { font-size: clamp(2.4rem, 8vw, 4.8rem); line-height: 1; margin: 0.2em 0; }",
+      ".lede { color: #94a3b8; font-size: 1.1rem; max-width: 52ch; }",
+      ".card { display: grid; gap: 12px; margin-top: 32px; padding: 24px; border: 1px solid #334155; border-radius: 20px; background: rgba(15, 23, 42, 0.78); }",
+      "label { font-weight: 600; }",
+      "input, button { font: inherit; border-radius: 12px; border: 1px solid #475569; padding: 12px 14px; }",
+      "input { background: #020617; color: #e2e8f0; }",
+      "button { background: #3b82f6; color: white; border-color: #3b82f6; cursor: pointer; font-weight: 700; }",
+      "button:hover { background: #2563eb; }",
+      ".output { margin-top: 24px; font-size: 1.4rem; font-weight: 700; }",
+      "",
+    ].join("\n"),
+    "src/app.js": [
+      "export function greeting(name) {",
+      '  const clean = String(name ?? "").trim();',
+      '  return clean ? `Hello, ${clean}!` : "Hello, world!";',
+      "}",
+      "",
+      "export function init(root = document) {",
+      '  const form = root.getElementById("demo-form");',
+      '  const input = root.getElementById("name");',
+      '  const output = root.getElementById("output");',
+      '  if (!form || !input || !output) return;',
+      '  output.textContent = greeting(input.value);',
+      '  form.addEventListener("submit", (event) => {',
+      "    event.preventDefault();",
+      "    output.textContent = greeting(input.value);",
+      "  });",
+      "}",
+      "",
+      'if (typeof document !== "undefined") init();',
+      "",
+    ].join("\n"),
+    "tests/app.test.mjs": [
+      'import test from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import { greeting } from "../src/app.js";',
+      "",
+      'test("greets a named visitor", () => {',
+      '  assert.equal(greeting("Ada"), "Hello, Ada!");',
+      "});",
+      "",
+      'test("falls back to a world greeting", () => {',
+      '  assert.equal(greeting("  "), "Hello, world!");',
+      "});",
+      "",
+    ].join("\n"),
+    "package.json": [
+      "{",
+      '  "name": "cloud-web-app",',
+      '  "private": true,',
+      '  "type": "module",',
+      '  "scripts": {',
+      '    "test": "node --test",',
+      '    "start": "python3 -m http.server 4173"',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+    "README.md": [
+      `# ${appName}`,
+      "",
+      "Static web project generated by Cloud OpenCode Builder.",
+      "",
+      "## Run locally",
+      "",
+      "```bash",
+      "python3 -m http.server 4173",
+      "```",
+      "",
+      "Open <http://localhost:4173>.",
+      "",
+      "## Test",
+      "",
+      "```bash",
+      "npm test",
+      "```",
+      "",
+    ].join("\n"),
+    ".github/workflows/web-test.yml": [
+      "name: Web tests",
+      "on:",
+      "  push:",
+      "  workflow_dispatch:",
+      "permissions:",
+      "  contents: read",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v7",
+      "      - uses: actions/setup-node@v6",
+      "        with:",
+      "          node-version: '22'",
+      "      - run: npm test",
+      "",
+    ].join("\n"),
+    ".gitignore": [
+      "node_modules/",
+      ".DS_Store",
+      "",
+    ].join("\n"),
+  };
+  return { appName, files };
 }

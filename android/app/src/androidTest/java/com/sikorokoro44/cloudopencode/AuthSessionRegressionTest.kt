@@ -55,6 +55,7 @@ class AuthSessionRegressionTest {
         assertEquals("user@example.com", viewModel.state.value.email)
         assertEquals(listOf("stored-token"), client.readinessTokens)
         assertEquals(false, viewModel.state.value.githubStatus?.connected)
+        assertNull(viewModel.state.value.message)
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.sikorokoro44.cloudopencode.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.lifecycle.ViewModel
@@ -69,7 +70,7 @@ data class CloudUiState(
     val sessionChecking: Boolean = false,
     val onboardingComplete: Boolean = false,
     val selectedTab: Int = 0,
-    val themeMode: String = "system",
+    val themeMode: String = "dark",
     val backendBaseUrl: String = "",
     val models: List<String> = emptyList(),
     val readiness: ConfigReadiness? = null,
@@ -100,8 +101,14 @@ data class CloudUiState(
     val appTask: CloudTask? = null,
     val appBuild: ProjectBuild? = null,
     val appApk: AutoApkDelivery? = null,
+    val appProjectKind: String = "android",
+    val appWebReady: Boolean = false,
     val appBuildPolling: Boolean = false,
     val appBuildError: String? = null,
+    val projectArchiveLoading: Boolean = false,
+    val projectArchiveUrl: String? = null,
+    val pullRequestLoading: Boolean = false,
+    val pullRequestUrl: String? = null,
     val repoNameInput: String = "",
     val repoDescriptionInput: String = "",
     val files: List<ProjectFile> = emptyList(),
@@ -157,6 +164,7 @@ class CloudOpenCodeViewModel(
             )
         }
         val stored = tokenStore.load()
+        Log.i(TAG, "startup backend=${client.baseUrl()} storedSession=${!stored.isNullOrBlank()}")
         if (!stored.isNullOrBlank()) {
             _state.update { it.copy(token = stored, sessionChecking = true) }
             viewModelScope.launch(Dispatchers.IO) { verifyStoredSession(stored) }
@@ -179,6 +187,7 @@ class CloudOpenCodeViewModel(
             refreshAll(token)
         }.onFailure { error ->
             if (UserFacingErrors.isUnauthorized(error)) {
+                Log.w(TAG, "stored session rejected with HTTP 401; clearing local token")
                 tokenStore.clear()
                 clearSession()
                 _state.update {
@@ -326,6 +335,12 @@ class CloudOpenCodeViewModel(
     fun login(email: String, password: String) = authenticate(email, password, false)
 
     private fun authenticate(email: String, password: String, register: Boolean) {
+        if (client.baseUrl().isBlank()) {
+            _state.update {
+                it.copy(message = UiMessage("This build has no backend URL. Install the signed release APK.", MessageSeverity.Error))
+            }
+            return
+        }
         if (!email.contains("@") || password.length < 8) {
             _state.update { it.copy(message = UiMessage("Enter an email address and a password of at least 8 characters", MessageSeverity.Error)) }
             return
@@ -334,9 +349,16 @@ class CloudOpenCodeViewModel(
             _state.update { it.copy(loading = true, message = null) }
             val result = if (register) client.register(email, password) else client.login(email, password)
             result.onSuccess { token ->
-                tokenStore.save(token.token)
+                val saveError = runCatching { tokenStore.save(token.token) }.exceptionOrNull()
                 _state.update { it.copy(token = token.token, email = email, loading = false) }
-                succeed("Authenticated")
+                if (saveError != null) {
+                    Log.e(TAG, "could not persist the session token", saveError)
+                    _state.update {
+                        it.copy(message = UiMessage("Signed in, but this device could not save the session. You may need to sign in again after closing the app.", MessageSeverity.Error))
+                    }
+                } else {
+                    succeed("Authenticated")
+                }
                 refreshAll(token.token)
             }.onFailure { error ->
                 report(if (register) "Registration failed" else "Sign in failed", error, retry = {
@@ -380,13 +402,26 @@ class CloudOpenCodeViewModel(
             fetchConversations(token, _state.value.conversationSearch)
             fetchProjects(token)
             fetchHistory(token, _state.value.chatSessionKey)
-            fetchGithub(token)
-            fetchFiles(token)
-            fetchCommits(token)
-            fetchBuilds(token)
+            val github = fetchGithub(token)
+            if (github?.connected == true) {
+                fetchFiles(token)
+                fetchCommits(token)
+                fetchBuilds(token)
+                resumeAppBuild(token)
+            } else {
+                // Project endpoints return 409 github_not_connected; do not surface that as an
+                // error when the account simply has not connected GitHub yet.
+                _state.update {
+                    it.copy(
+                        files = emptyList(),
+                        commits = emptyList(),
+                        builds = emptyList(),
+                        appBuildPolling = false,
+                    )
+                }
+            }
             fetchTasks(token)
             fetchImages(token)
-            resumeAppBuild(token)
             _state.update { it.copy(loading = false) }
         }
     }
@@ -639,6 +674,10 @@ class CloudOpenCodeViewModel(
 
     fun setBuildMode(value: Boolean) {
         _state.update { it.copy(buildMode = value) }
+    }
+
+    fun setAppKind(value: String) {
+        _state.update { it.copy(appProjectKind = if (value == "web") "web" else "android") }
     }
 
     fun updateChatInput(value: String) = _state.update { it.copy(chatInput = value) }
@@ -981,11 +1020,18 @@ class CloudOpenCodeViewModel(
                 )
             }
             settings.saveChatSessionKey(conversationId)
-            client.createAppBuildJob(token, prompt, appName, "").onSuccess { job ->
+            val kind = _state.value.appProjectKind
+            val repoFullName = _state.value.selectedProjectName
+            client.createAppBuildJob(token, prompt, appName, "", repoFullName, kind).onSuccess { job ->
                 client.updateConversation(token, conversationId, projectId = job.project.id)
+                val isWeb = job.project.kind == "web"
                 val assistant = ChatMessageUi(
                     role = "assistant",
-                    content = "I started building **${job.appName}**. The cloud worker will generate the project, commit it to `${job.project.repoFullName}`, run the GitHub Actions build, and attach the APK here when it is ready. You can close the app; the build continues on the server.",
+                    content = if (isWeb) {
+                        "I started the **${job.appName}** web project. The cloud worker will generate the HTML, CSS and JavaScript, commit it to `${job.project.repoFullName}`, and keep the ZIP ready to download. You can close the app; the task continues on the server."
+                    } else {
+                        "I started building **${job.appName}**. The cloud worker will generate the project, commit it to `${job.project.repoFullName}`, run the GitHub Actions build, and attach the APK here when it is ready. You can close the app; the build continues on the server."
+                    },
                     model = "cloud-builder",
                 )
                 _state.update {
@@ -994,10 +1040,16 @@ class CloudOpenCodeViewModel(
                         appTask = job.task,
                         appBuild = null,
                         appApk = null,
+                        appProjectKind = job.project.kind,
+                        appWebReady = false,
                         appBuildPolling = true,
                         appBuildError = null,
+                        projectArchiveUrl = null,
                         selectedProjectName = job.project.repoFullName,
-                        message = UiMessage("Build queued. Progress will appear here and on the Build History screen.", MessageSeverity.Info),
+                        message = UiMessage(
+                            if (isWeb) "Web project queued. Progress will appear here and on the Build History screen." else "Build queued. Progress will appear here and on the Build History screen.",
+                            MessageSeverity.Info,
+                        ),
                     )
                 }
                 fetchConversations(token, _state.value.conversationSearch)
@@ -1029,19 +1081,30 @@ class CloudOpenCodeViewModel(
         viewModelScope.launch(Dispatchers.IO) { fetchGithub(token) }
     }
 
-    private suspend fun fetchGithub(token: String) {
-        client.githubStatus(token).onSuccess { status ->
-            _state.update { it.copy(githubStatus = status) }
-            if (!status.connected) {
-                _state.update { it.copy(repositories = emptyList()) }
-                return@onSuccess
+    private suspend fun fetchGithub(token: String): GithubStatus? {
+        val result = client.githubStatus(token)
+        result.onFailure { error -> report("GitHub status unavailable", error, changeLoading = false) }
+        val status = result.getOrNull() ?: return null
+        _state.update { it.copy(githubStatus = status) }
+        if (!status.connected) {
+            _state.update { it.copy(repositories = emptyList()) }
+            return status
+        }
+        client.githubRepositories(token).onSuccess { repos -> _state.update { it.copy(repositories = repos) } }
+            .onFailure { error -> report("Repository list unavailable", error, changeLoading = false) }
+        client.selectedGithubProject(token).onSuccess { project ->
+            _state.update { current ->
+                if (project == null) {
+                    current.copy(selectedProjectName = null)
+                } else {
+                    current.copy(
+                        selectedProjectName = project.repoFullName,
+                        appProjectKind = if (project.kind == "web") "web" else "android",
+                    )
+                }
             }
-            client.githubRepositories(token).onSuccess { repos -> _state.update { it.copy(repositories = repos) } }
-                .onFailure { error -> report("Repository list unavailable", error, changeLoading = false) }
-            client.selectedGithubProject(token).onSuccess { project ->
-                _state.update { it.copy(selectedProjectName = project?.repoFullName) }
-            }.onFailure { error -> report("Selected project unavailable", error, changeLoading = false) }
-        }.onFailure { error -> report("GitHub status unavailable", error, changeLoading = false) }
+        }.onFailure { error -> report("Selected project unavailable", error, changeLoading = false) }
+        return status
     }
 
     fun openGithubOAuth() {
@@ -1095,6 +1158,7 @@ class CloudOpenCodeViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true) }
             client.selectGithubProject(token, fullName).onSuccess { project ->
+                _state.update { it.copy(appProjectKind = project.kind) }
                 succeed("Selected ${project.repoFullName}")
                 fetchFiles(token)
                 fetchCommits(token)
@@ -1127,7 +1191,7 @@ class CloudOpenCodeViewModel(
         val current = _state.value
         val prompt = current.appPrompt.trim()
         if (prompt.isBlank()) {
-            _state.update { it.copy(message = UiMessage("Describe the Android app you want to build", MessageSeverity.Error)) }
+            _state.update { it.copy(message = UiMessage("Describe the app or website you want to build", MessageSeverity.Error)) }
             return
         }
         if (current.githubStatus?.connected != true) {
@@ -1142,17 +1206,23 @@ class CloudOpenCodeViewModel(
         }
         val appName = current.appNameInput.trim().ifBlank { "My App" }
         val packageName = current.packageNameInput.trim()
+        val kind = current.appProjectKind
+        val repoFullName = current.selectedProjectName
         viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(loading = true, message = null, appBuildError = null) }
-            client.createAppBuildJob(token, prompt, appName, packageName).onSuccess { job ->
+            client.createAppBuildJob(token, prompt, appName, packageName, repoFullName, kind).onSuccess { job ->
+                val isWeb = job.project.kind == "web"
                 _state.update {
                     it.copy(
                         loading = false,
                         appTask = job.task,
                         appBuild = null,
                         appApk = null,
+                        appProjectKind = job.project.kind,
+                        appWebReady = false,
                         appBuildError = null,
                         appBuildPolling = true,
+                        projectArchiveUrl = null,
                         selectedProjectName = job.project.repoFullName,
                         selectedBuildId = null,
                         selectedArtifactId = null,
@@ -1162,7 +1232,11 @@ class CloudOpenCodeViewModel(
                         apkDeliveryMessage = null,
                         models = if (job.models.isNotEmpty()) job.models else it.models,
                         message = UiMessage(
-                            "Building ${job.appName}. Generation and the cloud build run on the server; you can close the app.",
+                            if (isWeb) {
+                                "Generating ${job.appName}. The cloud worker commits the web project and prepares a ZIP; you can close the app."
+                            } else {
+                                "Building ${job.appName}. Generation and the cloud build run on the server; you can close the app."
+                            },
                             MessageSeverity.Info,
                         ),
                     )
@@ -1200,7 +1274,18 @@ class CloudOpenCodeViewModel(
                     "succeeded" -> {
                         val buildId = task.buildId ?: buildIdFromResult(task.result)
                         if (buildId == null) {
-                            _state.update { it.copy(appBuildPolling = false, appBuildError = "The task completed without a cloud build") }
+                            if (taskResultKind(task.result) == "web") {
+                                _state.update {
+                                    it.copy(
+                                        appBuildPolling = false,
+                                        appWebReady = true,
+                                        appBuildError = null,
+                                        message = UiMessage("Web project ready. Download the ZIP to inspect or publish it.", MessageSeverity.Success),
+                                    )
+                                }
+                            } else {
+                                _state.update { it.copy(appBuildPolling = false, appBuildError = "The task completed without a cloud build") }
+                            }
                         } else {
                             watchAppBuild(token, buildId)
                         }
@@ -1295,6 +1380,8 @@ class CloudOpenCodeViewModel(
                     _state.update { it.copy(appBuildPolling = true) }
                     appPollJob?.cancel()
                     appPollJob = viewModelScope.launch(Dispatchers.IO) { watchAppBuild(token, buildId) }
+                } else if (taskResultKind(latest.result) == "web") {
+                    _state.update { it.copy(appBuildPolling = false, appWebReady = true, appBuildError = null) }
                 }
             }
             "failed", "cancelled" -> _state.update {
@@ -1306,6 +1393,14 @@ class CloudOpenCodeViewModel(
     private fun buildIdFromResult(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         return runCatching { org.json.JSONObject(raw).optString("buildId").takeIf { it.isNotBlank() } }.getOrNull()
+    }
+
+    private fun taskResultKind(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            org.json.JSONObject(raw).optString("projectKind").takeIf { it.isNotBlank() }
+                ?: if (org.json.JSONObject(raw).optBoolean("webProject")) "web" else null
+        }.getOrNull()
     }
 
     fun openAppApk() {
@@ -1412,6 +1507,60 @@ class CloudOpenCodeViewModel(
                 fetchCommits(token)
             }.onFailure { error -> report("Commit failed", error, retry = { commitProject() }) }
             _state.update { it.copy(loading = false) }
+        }
+    }
+
+    fun downloadProjectArchive() {
+        val token = _state.value.token ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(projectArchiveLoading = true, projectArchiveUrl = null, appBuildError = null) }
+            client.projectArchiveLink(token).onSuccess { link ->
+                if (!client.isSecureUrl(link.url)) {
+                    _state.update { it.copy(projectArchiveLoading = false, appBuildError = "Refusing to open a non-HTTPS project archive link") }
+                    return@onSuccess
+                }
+                _state.update {
+                    it.copy(
+                        projectArchiveLoading = false,
+                        projectArchiveUrl = link.url,
+                        message = UiMessage("Project ZIP ready: ${link.filename}", MessageSeverity.Success),
+                    )
+                }
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                }.onFailure {
+                    _state.update { it.copy(appBuildError = "No browser available to download the project ZIP") }
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(projectArchiveLoading = false) }
+                report("Project ZIP failed", error, retry = { downloadProjectArchive() })
+            }
+        }
+    }
+
+    fun createProjectPullRequest() {
+        val token = _state.value.token ?: return
+        val title = _state.value.commitMessage.ifBlank { "Cloud OpenCode changes" }
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(pullRequestLoading = true, pullRequestUrl = null) }
+            client.createProjectPullRequest(
+                token,
+                title,
+                "Changes generated by Cloud OpenCode Builder from the Android app.",
+            ).onSuccess { result ->
+                _state.update {
+                    it.copy(
+                        pullRequestLoading = false,
+                        pullRequestUrl = result.pullRequest.url,
+                        message = UiMessage("Pull request #${result.pullRequest.number} created on ${result.branch}", MessageSeverity.Success),
+                    )
+                }
+                fetchFiles(token)
+                fetchCommits(token)
+            }.onFailure { error ->
+                _state.update { it.copy(pullRequestLoading = false) }
+                report("Pull request failed", error, retry = { createProjectPullRequest() })
+            }
         }
     }
 
@@ -1799,6 +1948,7 @@ class CloudOpenCodeViewModel(
     }
 
     private companion object {
+        const val TAG = "CloudOpenCode"
         const val TAB_COUNT = 12
         const val TAB_CHAT = 0
         const val TAB_APP = 1

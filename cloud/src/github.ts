@@ -84,6 +84,16 @@ export interface DownloadedArtifact {
   suggestedFilename: string;
 }
 
+export interface GithubBranch {
+  name: string;
+  sha: string;
+}
+
+export interface GithubPullRequest {
+  number: number;
+  url: string;
+}
+
 export interface GithubService {
   authorizationUrl(state: string): string;
   exchangeCode(code: string): Promise<GithubTokenExchange>;
@@ -103,6 +113,16 @@ export interface GithubService {
     branch: string;
     sha?: string | null;
   }): Promise<GithubCommitResult>;
+  getBranch?(accessToken: string, input: { owner: string; repo: string; branch: string }): Promise<GithubBranch>;
+  createBranch?(accessToken: string, input: { owner: string; repo: string; branch: string; sha: string }): Promise<GithubBranch>;
+  createPullRequest?(accessToken: string, input: {
+    owner: string;
+    repo: string;
+    title: string;
+    body: string;
+    head: string;
+    base: string;
+  }): Promise<GithubPullRequest>;
   dispatchWorkflow(accessToken: string, input: { owner: string; repo: string; workflowPath: string; ref: string }): Promise<void>;
   listWorkflowRuns(accessToken: string, input: { owner: string; repo: string; workflowPath: string; ref: string; createdAfter: number }): Promise<WorkflowRun[]>;
   getWorkflowRun(accessToken: string, input: { owner: string; repo: string; runId: number }): Promise<WorkflowRun>;
@@ -512,6 +532,78 @@ export function createGithubService(
         sha: payload.commit.sha,
         htmlUrl: String(payload.content?.html_url || payload.commit?.html_url || ""),
       };
+    },
+
+    async getBranch(accessToken: string, input: { owner: string; repo: string; branch: string }): Promise<GithubBranch> {
+      const url = `${config.apiBaseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/branches/${encodeURIComponent(input.branch)}`;
+      let response: Response;
+      try {
+        response = await fetchImpl(url, { headers: apiHeaders(accessToken) });
+      } catch {
+        throw new GithubServiceError("branch_read_transport_failed");
+      }
+      if (!response.ok) throw new GithubServiceError("branch_read_failed", response.status);
+      let payload: any;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new GithubServiceError("branch_read_invalid_response");
+      }
+      if (typeof payload?.commit?.sha !== "string") throw new GithubServiceError("branch_read_invalid_response");
+      return { name: String(payload.name || input.branch), sha: payload.commit.sha };
+    },
+
+    async createBranch(accessToken: string, input: { owner: string; repo: string; branch: string; sha: string }): Promise<GithubBranch> {
+      const url = `${config.apiBaseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/git/refs`;
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          headers: { ...apiHeaders(accessToken), "Content-Type": "application/json" },
+          body: JSON.stringify({ ref: `refs/heads/${input.branch}`, sha: input.sha }),
+        });
+      } catch {
+        throw new GithubServiceError("branch_create_transport_failed");
+      }
+      if (!response.ok) throw new GithubServiceError("branch_create_failed", response.status);
+      return { name: input.branch, sha: input.sha };
+    },
+
+    async createPullRequest(accessToken: string, input: {
+      owner: string;
+      repo: string;
+      title: string;
+      body: string;
+      head: string;
+      base: string;
+    }): Promise<GithubPullRequest> {
+      const url = `${config.apiBaseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls`;
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          headers: { ...apiHeaders(accessToken), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: input.title,
+            body: input.body,
+            head: input.head,
+            base: input.base,
+          }),
+        });
+      } catch {
+        throw new GithubServiceError("pull_request_create_transport_failed");
+      }
+      if (!response.ok) throw new GithubServiceError("pull_request_create_failed", response.status);
+      let payload: any;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new GithubServiceError("pull_request_create_invalid_response");
+      }
+      if (!Number.isFinite(Number(payload?.number)) || typeof payload?.html_url !== "string") {
+        throw new GithubServiceError("pull_request_create_invalid_response");
+      }
+      return { number: Number(payload.number), url: payload.html_url };
     },
 
     async dispatchWorkflow(accessToken: string, input: { owner: string; repo: string; workflowPath: string; ref: string }): Promise<void> {

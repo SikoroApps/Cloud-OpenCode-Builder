@@ -11,6 +11,13 @@ test("project file paths reject traversal, hidden and unsupported files", () => 
   assert.throws(() => validateFilePath("app/keystore.jks"), /protected_file_path/);
 });
 
+test("web project files are allowed while executables stay rejected", () => {
+  for (const path of ["index.html", "styles.css", "src/app.js", "tests/app.test.mjs", "site.webmanifest", "logo.svg"]) {
+    assert.equal(validateFilePath(path), path);
+  }
+  assert.throws(() => validateFilePath("bin/tool.exe"), /unsupported_file_type/);
+});
+
 test("project file content is bounded to a safe UTF-8 size", () => {
   assert.equal(validateFileContent("class Main"), "class Main");
   assert.throws(() => validateFileContent("x".repeat(200_001)), /invalid_file_content/);

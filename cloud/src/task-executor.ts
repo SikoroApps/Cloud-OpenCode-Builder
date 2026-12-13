@@ -49,7 +49,7 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
     async execute(task: any, context: TaskExecutionContext): Promise<TaskExecutionResult> {
       const instruction = String(task.description ?? "").trim();
       if (!instruction) throw new Error("invalid_task_description");
-      const generationInstruction = String(task.kind || "develop") === "build_app"
+      let generationInstruction = String(task.kind || "develop") === "build_app"
         ? [
             instruction,
             "",
@@ -101,6 +101,17 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
 
       const project = findProjectById(String(task.userId), String(task.projectId));
       if (!project) throw new Error("project_not_found");
+      const projectKind = String(project.kind || "android") === "web" ? "web" : "android";
+      if (String(task.kind || "develop") === "build_app" && projectKind === "web") {
+        generationInstruction = [
+          instruction,
+          "",
+          "Implement this as a complete, responsive static web application in the existing HTML, CSS and JavaScript scaffold.",
+          "Keep the project dependency-free and runnable with `python3 -m http.server`.",
+          "Preserve the existing package.json test script and update tests when behavior changes.",
+          "Return the full contents of every file you change.",
+        ].join("\n");
+      }
       const existingFiles = listProjectFiles(String(project.id)).map((file) => ({
         path: String(file.path),
         content: String(file.content),
@@ -163,15 +174,17 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
 
       context.updateProgress(90);
       let appliedBuild: Awaited<ReturnType<AppBuildApplier>> | null = null;
-      if (String(task.kind || "develop") === "build_app") {
+      if (String(task.kind || "develop") === "build_app" && projectKind === "android") {
         if (!deps.appBuildApplier) throw new Error("app_build_applier_unavailable");
         appliedBuild = await deps.appBuildApplier({ task, changedFiles: applied, engine, model });
       }
-      context.updateProgress(appliedBuild ? 100 : 95);
+      context.updateProgress(appliedBuild || projectKind === "web" ? 100 : 95);
       return {
         result: JSON.stringify({
           engine,
           model,
+          projectKind,
+          webProject: projectKind === "web",
           changedFiles: applied,
           rejectedFiles: rejected,
           fallbackReason,
@@ -181,9 +194,11 @@ export function createDevelopmentTaskExecutor(deps: DevelopmentTaskExecutorDeps)
           buildStatus: appliedBuild?.status ?? null,
           summary: appliedBuild
             ? `${engine} updated ${applied.length} file(s) and dispatched build ${appliedBuild.buildId}`
-            : applied.length
-              ? `${engine} updated ${applied.length} file(s)`
-              : `${engine} produced no file changes`,
+            : projectKind === "web"
+              ? `${engine} updated ${applied.length} file(s) in the web project`
+              : applied.length
+                ? `${engine} updated ${applied.length} file(s)`
+                : `${engine} produced no file changes`,
         }),
       };
     },
