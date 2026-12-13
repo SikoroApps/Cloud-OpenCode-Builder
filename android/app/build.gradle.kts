@@ -15,26 +15,34 @@ android {
         versionCode = 5
         versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Public, non-secret endpoint. Release CI overrides this with CLOUD_BASE_URL.
-        val cloudBaseUrl = (System.getenv("CLOUD_BASE_URL") ?: "https://cloud-opencode-backend-52iv.onrender.com")
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        val cloudHostAllowlist = (System.getenv("CLOUD_HOST_ALLOWLIST") ?: "")
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        buildConfigField("String", "CLOUD_BASE_URL", "\"$cloudBaseUrl\"")
-        // Optional comma-separated HTTPS host allowlist. Empty permits any HTTPS host.
-        buildConfigField("String", "CLOUD_HOST_ALLOWLIST", "\"$cloudHostAllowlist\"")
     }
 
+    val configuredBaseUrl = System.getenv("CLOUD_BASE_URL") ?: ""
+    val configuredHostAllowlist = System.getenv("CLOUD_HOST_ALLOWLIST") ?: ""
+    fun buildConfigString(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            // Debug builds stay hermetic unless CI supplies an explicit backend.
+            buildConfigField("String", "CLOUD_BASE_URL", buildConfigString(configuredBaseUrl))
+            buildConfigField("String", "CLOUD_HOST_ALLOWLIST", buildConfigString(configuredHostAllowlist))
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Public, non-secret endpoint. Release CI overrides this with CLOUD_BASE_URL.
+            buildConfigField(
+                "String",
+                "CLOUD_BASE_URL",
+                buildConfigString(configuredBaseUrl.ifBlank { "https://cloud-opencode-backend-52iv.onrender.com" }),
+            )
+            // Optional comma-separated HTTPS host allowlist. Empty permits any HTTPS host.
+            buildConfigField("String", "CLOUD_HOST_ALLOWLIST", buildConfigString(configuredHostAllowlist))
         }
     }
 
