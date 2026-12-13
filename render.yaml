@@ -15,6 +15,9 @@ services:
   - type: web
     name: cloud-opencode-backend
     runtime: docker
+    # Deploy production from the authoritative branch. Without this, a
+    # Blueprint created from a feature branch keeps tracking that branch.
+    branch: main
     rootDir: cloud
     dockerfilePath: ./Dockerfile
     plan: free
